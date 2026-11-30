@@ -1,0 +1,96 @@
+"""Exercise the file-only comparison using real exports from separate app processes."""
+from pathlib import Path
+import json
+import subprocess
+import sys
+import unittest
+
+import test_watch_http as app_test
+from compare_cases import render_html, render_text
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ComparisonCommand(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        server = app_test.WatchHTTP()
+        server.setUp()
+        cls.addClassCleanup(server.doCleanups)
+        watch_id = server.watch()
+        server.ok("rule", dict(watch_id=watch_id,name="Large incoming",asset="native",direction="in",min_raw="125000000000000000"))
+        server.ok("advance", {"watch_id": watch_id})
+        alert = server.ok(f"inbox/{watch_id}")[0]["id"]
+        case = server.ok("open", {"alert_id": alert, "title": "Review receipts"})["id"]
+        cls.folder = server.db.parent
+        cls.before = cls.folder / "earlier.json"
+        cls.after = cls.folder / "later.json"
+        cls.before.write_text(json.dumps(server.ok(f"export/{case}")))
+        server.stop()
+        server.start()
+        server.ok("advance", {"watch_id": watch_id})
+        second = server.ok(f"inbox/{watch_id}")[0]["id"]
+        server.ok("triage", {"alert_id": second, "status": "reviewed"})
+        server.ok("attach", {"case_id": case, "alert_id": second})
+        server.ok("note", {"case_id": case, "text": "<review>bounded observations</review>"})
+        server.ok("case-state", {"case_id": case, "status": "closed"})
+        cls.after.write_text(json.dumps(server.ok(f"export/{case}")))
+        server.stop()
+        # The CLI must require only the two files. Removing this test's private
+        # database prevents a hidden dependency on the exporter's workspace.
+        server.db.unlink()
+
+    def compare(self, left, right, mode="json"):
+        return subprocess.run([sys.executable, str(ROOT / "compare_cases.py"), str(left), str(right),
+                               "--format", mode], cwd=self.folder, capture_output=True, text=True, timeout=10)
+
+    def test_json_report_matches_genuine_saved_exports_in_both_directions(self):
+        run = self.compare(self.before, self.after)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        report = json.loads(run.stdout)
+        self.assertEqual(report["relationship"], "forward-consistent")
+        self.assertEqual(report["origin"], "unproven")
+        self.assertEqual(report["coverage"]["observed_gained"], [[1100004,1100007]])
+        self.assertEqual(report["coverage"]["empty_gained"], [[1100007,1100007]])
+        self.assertEqual(report["after"]["counts"]["attached_unique_events"], 2)
+        self.assertEqual(report["after"]["counts"]["observed_events"], 6)
+        reversed_run = self.compare(self.after, self.before)
+        self.assertEqual(reversed_run.returncode, 0, reversed_run.stderr)
+        self.assertEqual(json.loads(reversed_run.stdout)["relationship"], "reverse-consistent")
+        same = self.compare(self.before, self.before)
+        self.assertEqual(json.loads(same.stdout)["relationship"], "identical")
+
+    def test_single_file_html_and_text_describe_the_same_new_evidence(self):
+        html = self.compare(self.before, self.after, "html")
+        self.assertEqual(html.returncode, 0, html.stderr)
+        self.assertIn("&lt;review&gt;bounded observations&lt;/review&gt;", html.stdout)
+        self.assertNotIn("<review>", html.stdout)
+        self.assertNotIn("<script", html.stdout)
+        self.assertIn("default-src 'none'", html.stdout)
+        for mode in ("text", "html"):
+            run = self.compare(self.before, self.after, mode)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            for value in ("Origin unproven", "1100004–1100007", "Case attachments", "Case state", "closed"):
+                self.assertIn(value, run.stdout)
+
+    def test_rendered_conflicts_show_evidence_and_attachments_are_identifiable(self):
+        # The engine has its own verified-packet conflict tests. These facts
+        # exercise the independent text/HTML presentation of those decisions.
+        report = json.loads(self.compare(self.before, self.after).stdout)
+        report["relationship"] = "divergent"
+        report["conflicts"] = [dict(kind="observed-block-occupancy-changed", ranges=[[1100004,1100005]]),
+                               dict(kind="mixed-order", directions=["forward", "reverse"])]
+        for render in (render_text, render_html):
+            content = render(report)
+            for fact in ("1100004–1100005", "forward and reverse", "fixture:eth:5", "Rule ID", "1100005"):
+                self.assertIn(fact, content)
+
+    def test_invalid_input_fails_with_side_and_no_partial_report(self):
+        invalid = self.folder / "invalid.json"
+        invalid.write_text('{"schema":"vision/watch-case@1","schema":"example"}')
+        for side, left, right in [("Right", self.before, invalid), ("Left", self.folder / "absent", self.after)]:
+            result = self.compare(left, right)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(side, result.stderr)
+            self.assertEqual(result.stdout, "")

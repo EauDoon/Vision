@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 
 def exercise_watch(page, expect, base, root):
@@ -22,6 +23,9 @@ def exercise_watch(page, expect, base, root):
     page.get_by_label("New case title").fill("Treasury review")
     page.get_by_role("button", name="Open case", exact=True).click()
     expect(page.locator("#case-heading")).to_contain_text("Treasury review")
+    with page.expect_download() as early_download:
+        page.get_by_role("link", name="Download case packet").click()
+    earlier = Path(early_download.value.path())
     page.get_by_role("button", name="Collect next window").click()
     expect(page.locator("#progress")).to_have_text("8 / 8")
     expect(page.locator("#alerts > li")).to_have_count(2)
@@ -46,6 +50,27 @@ def exercise_watch(page, expect, base, root):
     case = json.loads(path.read_text())["case"]
     assert case["status"] == "closed" and len(case["alerts"]) == 2
     subprocess.run([sys.executable, str(root / "watch_cases.py"), "--verify", str(path)], check=True)
+    with tempfile.TemporaryDirectory() as temp:
+        output = Path(temp) / "comparison.html"
+        with output.open("wb") as report:
+            subprocess.run([sys.executable, str(root / "compare_cases.py"), str(earlier), str(path),
+                            "--format", "html"], stdout=report, check=True)
+        offline = page.context.browser.new_context(offline=True)
+        try:
+            result = offline.new_page()
+            requests = []
+            result.on("request", lambda req: requests.append(req.url))
+            result.goto(output.as_uri())
+            expect(result.get_by_role("heading", name="Case comparison")).to_be_visible()
+            expect(result.get_by_role("table", name="Case attachments")).to_contain_text("fixture:eth:5")
+            expect(result.get_by_role("table", name="Coverage changes")).to_contain_text("1100004–1100007")
+            expect(result.get_by_text("Verified both incoming fixture records.", exact=True)).to_be_visible()
+            for width in (1280, 390, 320):
+                result.set_viewport_size({"width": width, "height": 860})
+                assert result.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert all(url.startswith("file:") for url in requests), requests
+        finally:
+            offline.close()
     page.get_by_role("button", name="Reopen case").click()
     expect(page.locator("#history")).to_contain_text("reopened")
     page.locator("#selected summary").first.click()
