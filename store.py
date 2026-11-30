@@ -181,26 +181,30 @@ class Store:
                     for key,table in (("events","events"),("labels","labels"),("crawls","scans"))}
 
     def search(self, q):
+        with self.db() as db:
+            db.execute("BEGIN")
+            return self._search(db,q)
+
+    def _search(self,db,q):
         if not isinstance(q, str) or len(q)>180:
             raise ValueError("Search must be at most 180 characters.")
         q = q.strip().lower()
         if q.startswith("eip155:1:") and ADDRESS.fullmatch(q[9:]):
             q = q[9:]
-        with self.db() as db:
-            labq = (" FROM labels WHERE instr(lower(name),?) OR instr(address,?) OR instr(lower(category),?)")
-            labels = [dict(r) for r in db.execute("SELECT *"+labq+" ORDER BY dataset,name LIMIT 50",(q,)*3)]
-            where, args = "", []
-            if q:
-                where = (" WHERE (lower(id)=? OR lower(tx_hash)=? OR lower(block_hash)=? OR from_address=? "
-                         "OR to_address=? OR contract=? OR lower(asset)=? OR CAST(block_number AS TEXT)=? "
-                         "OR lower(kind)=?)")
-                args = [q]*9
-                for l in labels:
-                    # Synthetic label matches never confer meaning on real-chain addresses.
-                    where += " OR (dataset=? AND (?=from_address OR ?=to_address OR ?=contract))"
-                    args += ["synthetic" if l["dataset"]=="synthetic" else "live",l["address"],l["address"],l["address"]]
-            rows = [dict(r) for r in db.execute(
-                "SELECT * FROM events"+where+" ORDER BY timestamp DESC, id LIMIT 101",args)]
+        labq = (" FROM labels WHERE instr(lower(name),?) OR instr(address,?) OR instr(lower(category),?)")
+        labels = [dict(r) for r in db.execute("SELECT *"+labq+" ORDER BY dataset,name LIMIT 50",(q,)*3)]
+        where, args = "", []
+        if q:
+            where = (" WHERE (lower(id)=? OR lower(tx_hash)=? OR lower(block_hash)=? OR from_address=? "
+                     "OR to_address=? OR contract=? OR lower(asset)=? OR CAST(block_number AS TEXT)=? "
+                     "OR lower(kind)=?)")
+            args = [q]*9
+            for l in labels:
+                # Synthetic label matches never confer meaning on real-chain addresses.
+                where += " OR (dataset=? AND (?=from_address OR ?=to_address OR ?=contract))"
+                args += ["synthetic" if l["dataset"]=="synthetic" else "live",l["address"],l["address"],l["address"]]
+        rows = [dict(r) for r in db.execute(
+            "SELECT * FROM events"+where+" ORDER BY timestamp DESC, dataset, id LIMIT 101",args)]
         identifiers = []
         if ADDRESS.fullmatch(q):
             identifiers.append(dict(type="EVM account (not an identity)",value="eip155:1:"+q))
@@ -244,8 +248,9 @@ class Store:
             return [json.loads(r[0]) for r in db.execute("SELECT record FROM scans ORDER BY id DESC LIMIT ?",(limit,))]
 
     def search_export(self,q):
-        page=self.search(q)
         with self.db() as db:
+            db.execute("BEGIN")
+            page=self._search(db,q)
             relevant = {}
             witnesses = {}
             def add(row):

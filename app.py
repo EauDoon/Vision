@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from chain import ChainError, crawl, normalize_address
+import dossier
 import replay_compare
 from reconcile import demo_case, reconcile
 from store import DEMO_ADDRESS, Store, digest, encode
@@ -18,7 +19,7 @@ VERSION = "1.4.0"
 STATIC = Path(__file__).resolve().parent / "static"
 FILES = {"/":("index.html","text/html; charset=utf-8"),"/index.html":("index.html","text/html; charset=utf-8"),
          "/static/app.js":("app.js","text/javascript; charset=utf-8"),"/static/style.css":("style.css","text/css; charset=utf-8")}
-for asset, mime in (("report.html", "text/html; charset=utf-8"), ("report.css", "text/css; charset=utf-8"), ("report-figure.svg", "image/svg+xml")):
+for asset, mime in (("dossier.css", "text/css; charset=utf-8"), ("report.html", "text/html; charset=utf-8"), ("report.css", "text/css; charset=utf-8"), ("report-figure.svg", "image/svg+xml")):
     FILES["/static/" + asset] = (asset, mime)
 for route, asset, mime in (
     ("/replay/", "replay/index.html", "text/html; charset=utf-8"),
@@ -129,6 +130,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise Problem(400, "This comparison uses the bundled replay observations and accepts no parameters.")
             return self.send_data(200, self.server.replay_packet, "application/json; charset=utf-8")
         db=self.server.store
+        if not write and path in {"/dossier", "/dossier.json", "/dossier.csv"}:
+            scope = dossier.parse_scope(parse_qs(url.query, keep_blank_values=True, max_num_fields=4))
+            packet = dossier.build(db, *scope)
+            if path.endswith(".json"):
+                return self.json(200, packet, "vision-address-dossier.json")
+            if path.endswith(".csv"):
+                return self.send_data(200, dossier.event_csv(packet).encode(), "text/csv; charset=utf-8", "vision-transfers.csv")
+            return self.send_data(200, dossier.render(packet).encode(), "text/html; charset=utf-8")
         if not write and path=="/api/status":
             return self.json(200,dict(name="Vision",version=VERSION,counts=db.status(),
                 rpc_configured=bool(self.server.rpc_url),demo_address=DEMO_ADDRESS,boundary=BOUNDARY))
