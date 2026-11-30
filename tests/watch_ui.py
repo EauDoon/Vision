@@ -64,9 +64,18 @@ def exercise_watch(page, expect, base, root):
         attention = case["alerts"][-1]
         subprocess.run([sys.executable, tool, "prepare", str(path), "--title", "Treasury receipt handoff",
                         "--by", "Research desk", "--purpose", "Review saved coverage", "--question",
-                        str(attention["id"]), question, "--output", str(incident)], check=True)
+                        str(attention["id"]), question, "--question", str(attention["id"]),
+                        "Why was this transfer made?", "--output", str(incident)], check=True)
         subprocess.run([sys.executable, tool, "inspect", str(incident), "--format", "html",
                         "--output", str(intake)], check=True)
+        response = Path(temp) / "returned.json"
+        checked_response = Path(temp) / "returned.html"
+        subprocess.run([sys.executable, tool, "respond", str(incident), "--by", "Review desk",
+                        "--supported", "1", "window", "1100004..1100007", "Checked the indexed window.",
+                        "--unresolved", "2", "The case gives no reason for the transfer.",
+                        "-o", str(response)], check=True)
+        subprocess.run([sys.executable, tool, "check-response", str(incident), str(response),
+                        "--format", "html", "-o", str(checked_response)], check=True)
         offline = page.context.browser.new_context(offline=True, java_script_enabled=False)
         try:
             result = offline.new_page()
@@ -84,6 +93,14 @@ def exercise_watch(page, expect, base, root):
             expect(result.locator("#questions li").filter(has_text=question)).to_be_visible()
             expect(result.locator("body")).to_contain_text(attention["event_id"])
             expect(result.locator("body")).to_contain_text("Research desk")
+            for width in (1280, 390, 320):
+                result.set_viewport_size({"width": width, "height": 860})
+                assert result.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            result.goto(checked_response.as_uri())
+            expect(result.locator("body")).to_contain_text(question)
+            expect(result.locator("body")).to_contain_text("1100004..1100007")
+            expect(result.locator("body")).to_contain_text("The case gives no reason for the transfer.")
+            expect(result.locator("body")).to_contain_text(attention["event_id"])
             for width in (1280, 390, 320):
                 result.set_viewport_size({"width": width, "height": 860})
                 assert result.evaluate("document.documentElement.scrollWidth <= innerWidth")
