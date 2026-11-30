@@ -4,7 +4,7 @@
 
 **An evidence-first workbench for Ethereum.** Search an address or transaction, inspect the transfers behind a label, and export exactly what the local index saw. A separate fictional case shows how verified economic records can be reconciled without guessing who owns a wallet or how much tax they owe.
 
-**v2.2.0 · Python ≥3.10 · SQLite · Single-user research workbench.** The bundled reports run offline with the Python standard library.
+**v2.3.0 · Python ≥3.10 · SQLite · Single-user research workbench.** The bundled reports run offline with the Python standard library.
 
 ## What it is
 
@@ -33,7 +33,7 @@ Choose **Watch investigations** and create a **Fictional sample** watch to try t
 
 To compare two downloaded watch case snapshots without the server, run `python3 compare_cases.py earlier.json later.json`. The report shows newly observed and empty blocks, linked events, triage, notes and changes in case state. [Comparison formats and interpretation](docs/CASE-COMPARISON.md).
 
-To hand one case to a reviewer, open **Hand off this case for review** next to its download link. The portable file contains the original case and questions about specific alerts. A recipient can inspect it offline and recover the original export byte for byte. [Prepare and verify a handoff](docs/INCIDENT-HANDOFF.md).
+To hand one case to a reviewer, open **Hand off this case for review** next to its download link. The portable file contains the original case and questions about specific alerts. A recipient can inspect it offline and recover the original export byte for byte. [Prepare and verify a handoff](docs/INCIDENT-HANDOFF.md). A reviewer can return one disposition per question. [Check a returned response against the original evidence](docs/REVIEWER-RESPONSE.md).
 
 In a second terminal, export the replay comparison packet and verify it against the pinned archive:
 

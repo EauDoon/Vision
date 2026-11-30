@@ -1,4 +1,4 @@
-"""Prepare, inspect or recover a portable, read-only Vision incident handoff."""
+"""Exchange a read-only incident handoff and check a reviewer's response against its evidence."""
 import argparse
 import json
 import os
@@ -8,7 +8,9 @@ import sys
 import tempfile
 
 from handoff_packet import build, read_checked, read_source
-from handoff_review import make_review, render_html, render_text
+import handoff_review
+from reviewer_response import build_response, check_response, read_response
+import reviewer_response_report
 
 
 def write_new(destination, data):
@@ -30,10 +32,10 @@ def write_new(destination, data):
 
 def positive_id(value):
     if not (value.isascii() and value.isdecimal() and 1 <= len(value) <= 19):
-        raise ValueError("Use a positive decimal alert ID.")
+        raise ValueError("Use a positive decimal identifier.")
     result = int(value)
     if not 1 <= result <= 2**63 - 1:
-        raise ValueError("Alert ID is outside the supported range.")
+        raise ValueError("Identifier is outside the supported range.")
     return result
 
 
@@ -50,16 +52,67 @@ def command_line():
     prepare.add_argument("--output", "-o", type=Path, required=True, help="New handoff JSON file")
     intake = commands.add_parser("inspect", help="Verify all source links and show the reviewer's brief")
     intake.add_argument("handoff", metavar="HANDOFF.json")
-    intake.add_argument("--format", choices=("text","json","html"), default="text",
-                        help="Plain text, structured reviewer JSON, or self-contained printable HTML")
-    intake.add_argument("--output", "-o", type=Path, help="Write a new report file instead of stdout")
     extract = commands.add_parser("extract-source", help="Verify the handoff and recover the exact original bytes")
     extract.add_argument("handoff", metavar="HANDOFF.json")
     extract.add_argument("--output", "-o", type=Path, required=True, help="New file for the source export")
-    for reader in (intake, extract):
+    respond = commands.add_parser("respond", help="Return a disposition for every numbered handoff question")
+    respond.add_argument("handoff", metavar="HANDOFF.json")
+    respond.add_argument("--by", dest="reviewer", required=True, help="Self-reported reviewer or team")
+    for disposition in ("supported", "contradicted"):
+        respond.add_argument("--" + disposition, nargs=4, action="append", default=[],
+                             metavar=("QUESTION", "FIELD", "CLAIM", "NOTE"),
+                             help="Compare event, block, window, amount, or direction with the anchored observation")
+    respond.add_argument("--unresolved", nargs=2, action="append", default=[], metavar=("QUESTION", "REASON"),
+                         help="Record why the available evidence cannot answer this question")
+    respond.add_argument("--output", "-o", type=Path, required=True, help="New detached response JSON file")
+    check = commands.add_parser("check-response", help="Check a returned response against the original handoff")
+    check.add_argument("handoff", metavar="HANDOFF.json")
+    check.add_argument("response", metavar="RESPONSE.json")
+    check.add_argument("--expect-response-sha256", metavar="DIGEST", help="Require a previously recorded response checksum")
+    for report in (intake, check):
+        report.add_argument("--format", choices=("text","json","html"), default="text",
+                            help="Plain text, structured JSON, or self-contained printable HTML")
+        report.add_argument("--output", "-o", type=Path, help="Write a new report file instead of stdout")
+    for reader in (intake, extract, respond, check):
         reader.add_argument("--expect-sha256", metavar="DIGEST",
                             help="Also require this previously recorded handoff checksum")
     return parser
+
+
+def require_digest(expected, actual, subject):
+    if expected is None:
+        return
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", expected):
+        raise ValueError("Expected checksum must be 64 hexadecimal characters.")
+    if actual != expected.lower():
+        raise ValueError(f"The verified {subject} differs from the previously recorded checksum.")
+
+
+def packet_bytes(packet):
+    return (json.dumps(packet, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode()
+
+
+def write_report(args, model, renderer):
+    if args.format == "json":
+        report = json.dumps(model, ensure_ascii=True, indent=2, allow_nan=False) + "\n"
+    elif args.format == "html":
+        report = renderer.render_html(model)
+    else:
+        report = renderer.render_text(model)
+    if args.output:
+        write_new(args.output, report.encode("utf-8"))
+    else:
+        sys.stdout.write(report)
+
+
+def responses(args):
+    rows = []
+    for disposition in ("supported", "contradicted"):
+        for number, field, claim, note in getattr(args, disposition):
+            rows.append(dict(number=positive_id(number), disposition=disposition, field=field, claim=claim, note=note))
+    for number, reason in args.unresolved:
+        rows.append(dict(number=positive_id(number), disposition="unresolved", note=reason))
+    return rows
 
 
 def main(argv=None):
@@ -70,33 +123,32 @@ def main(argv=None):
             questions = [dict(alert_id=positive_id(ident), question=text) for ident, text in args.question]
             brief = dict(title=args.title, prepared_by=args.prepared_by, purpose=args.purpose, questions=questions)
             handoff = build(read_source(args.case), brief)
-            raw = (json.dumps(handoff, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode()
-            write_new(args.output, raw)
+            write_new(args.output, packet_bytes(handoff))
             print("Prepared incident handoff", handoff["sha256"])
             return 0
-        handoff, case, brief, source_bytes = read_checked(args.handoff)
-        if args.expect_sha256 is not None:
-            if not re.fullmatch(r"[0-9a-fA-F]{64}", args.expect_sha256):
-                raise ValueError("Expected checksum must be 64 hexadecimal characters.")
-            if handoff["sha256"] != args.expect_sha256.lower():
-                raise ValueError("The verified handoff differs from the previously recorded checksum.")
+        checked = read_checked(args.handoff)
+        handoff, case, brief, source_bytes = checked
+        require_digest(args.expect_sha256, handoff["sha256"], "handoff")
+        if args.command == "respond":
+            response = build_response(checked, args.reviewer, responses(args))
+            write_new(args.output, packet_bytes(response))
+            print("Prepared reviewer response", response["sha256"])
+            return 0
+        if args.command == "check-response":
+            response = read_response(args.response)
+            require_digest(args.expect_response_sha256, response["sha256"], "response")
+            rows = check_response(checked, response)
+            model = reviewer_response_report.make_report(checked, response, rows)
+            write_report(args, model, reviewer_response_report)
+            return 0
         source = handoff["source"]
         if args.command == "extract-source":
             write_new(args.output, source_bytes)
             print("Recovered verified source", source["raw_sha256"])
             return 0
         info = {key:source[key] for key in ("byte_length","raw_sha256","packet_sha256")}
-        model = make_review(case, brief, {**info, "handoff_sha256":handoff["sha256"]})
-        if args.format == "json":
-            report = json.dumps(model, ensure_ascii=True, indent=2, allow_nan=False) + "\n"
-        elif args.format == "html":
-            report = render_html(model)
-        else:
-            report = render_text(model)
-        if args.output:
-            write_new(args.output, report.encode("utf-8"))
-        else:
-            sys.stdout.write(report)
+        model = handoff_review.make_review(case, brief, {**info, "handoff_sha256":handoff["sha256"]})
+        write_report(args, model, handoff_review)
         return 0
     except FileExistsError:
         parser.exit(1, "Destination already exists. Choose a new filename.\n")
