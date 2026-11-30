@@ -2,6 +2,12 @@
 
 Changes that affect how Vision is used, newest first. Release evidence and limits live in the [verification record](docs/VERIFICATION.md).
 
+## 2.2.0 (30 Nov 2026)
+
+- Prepare a read-only incident handoff containing an existing case export and up to 12 questions tied to specific alert evidence.
+- Verify and inspect a received handoff offline in text, JSON or printable HTML. Check a previously recorded handoff digest or recover the original case bytes for independent verification.
+- Existing 2.0 and 2.1 case exports are accepted in their original format. [Handoff guide and limits](docs/INCIDENT-HANDOFF.md). No database migration is necessary.
+
 ## 2.1.0 (30 Nov 2026)
 
 - Compare two exported case packets offline. Text, JSON and self-contained HTML reports show coverage, evidence and review-history changes in the supplied order. The reader distinguishes compatible extensions, reversals, conflicting records, different scopes and changes whose order cannot be established.
