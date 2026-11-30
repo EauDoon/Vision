@@ -145,3 +145,20 @@ node --check static/app.js
 The core tests run without internet: they cover RPC fixtures including reverts and self-transfers, deduplication, decimal precision, blocked calculations when inputs are missing, HTTP validation, database persistence and export integrity. A provider-backed end-to-end run is a **separate** check. See [verification notes](docs/VERIFICATION.md) for the exact release evidence and limitations.
 
 **Local only.** Do not reverse-proxy the built-in server or run this with real taxpayer, KYC, private account or case data. Production would require a lawful data gateway, country-specific counsel-approved packs, authenticated case-level access, protected immutable audit custody, retention/correction policies and an independent security review.
+
+## Build an address flow dossier
+
+Choose **Address flow dossier** in the local explorer or open <http://127.0.0.1:8765/dossier>. The sample starts with six fictional transfers. Switch to **Locally indexed chain** for your own saved observations; the dossier never requests more blocks.
+
+1. Scope an exact address to one dataset, without mixing fixtures and chain observations.
+2. Restrict the evidence to an inclusive start/end block range.
+3. Compare incoming and outgoing raw amounts separately for each token contract and native ETH.
+4. Isolate self-transfers; they add neither inflow nor outflow.
+5. See net **observed flow**, never a balance estimate or trade inference.
+6. Rank observed peer addresses by transfer count, without inferring identities.
+7. Inspect daily direction counts in UTC.
+8. Drill down from distinct transaction hashes to contributing event IDs.
+9. Check for gaps in address-specific scan windows (live dataset, both bounds required).
+10. Download a deterministic, digest-bearing evidence packet or an event-level CSV with source identifiers.
+
+The page refuses oversized queries rather than displaying partial totals. Search exports also read events and scan witnesses from one SQLite snapshot, so concurrent indexing cannot mix two revisions in one extract.
