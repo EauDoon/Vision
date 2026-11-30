@@ -1,0 +1,309 @@
+"""Durable rule, alert, investigation, and verifier acceptance tests."""
+import concurrent.futures
+import copy
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from store import DEMO_ADDRESS, TOKEN, VAULT, Store, digest, encode, now, sample_events
+from watch_cases import MAX_HISTORY, MAX_LINKS, MAX_PACKET_BYTES, MAX_TRIAGE, Casework, verify
+from watch_collection import Collection, FIXTURE_END, FIXTURE_START
+
+
+class WatchCaseTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db_path = Path(tmp.name) / "vision.sqlite"
+        self.connect()
+        self.watch = self.collection.create_watch("Sample", "synthetic", DEMO_ADDRESS, FIXTURE_START, FIXTURE_END)["id"]
+
+    def connect(self):
+        self.store = Store(self.db_path)
+        self.collection = Collection(self.store)
+        self.work = Casework(self.store, self.collection)
+        self.collection.after_window = self.work.evaluate_in
+
+    def rule(self, direction="any", asset="native", minimum="0", name="ETH", watch=None):
+        return self.work.create_rule(watch or self.watch, name, direction, asset, minimum)
+
+    def observe(self):
+        self.collection.run(self.watch)
+        self.collection.run(self.watch)
+
+    def open(self):
+        self.rule()
+        self.collection.run(self.watch)
+        alerts = self.work.inbox(self.watch)
+        return self.work.open_case(alerts[0]["id"], "First review")["id"], alerts
+
+    def test_observed_ranges_only_and_restart_without_duplicate_matches(self):
+        self.rule("in", minimum="125000000000000000")
+        self.assertEqual(self.work.evaluate(self.watch)["created"], 0)
+        self.collection.run(self.watch)
+        self.assertEqual([r["raw_amount"] for r in self.work.inbox(self.watch)], ["2500000000000000000"])
+        self.connect()
+        self.collection.run(self.watch)
+        inbox = self.work.inbox(self.watch)
+        self.assertEqual(len(inbox), 2)
+        self.assertEqual(self.work.evaluate(self.watch)["created"], 0)
+        self.assertEqual({r["direction"] for r in inbox}, {"in"})
+
+    def test_recorded_events_can_be_evaluated_after_creating_or_reenabling_rule(self):
+        self.observe()
+        rule = self.rule("out", TOKEN.upper().replace("0X", "0x"), "7250001")
+        self.work.set_rule(rule["id"], False)
+        self.assertEqual(self.work.evaluate(self.watch)["created"], 0)
+        self.work.set_rule(rule["id"], True)
+        self.assertEqual(self.work.evaluate(self.watch)["created"], 1)
+        alert = self.work.inbox(self.watch)[0]
+        self.assertEqual((alert["asset"], alert["raw_amount"]), (TOKEN, "12000000"))
+        self.assertEqual(self.work.evaluate(self.watch)["matched"], 0)
+
+    def test_rule_matches_exact_uint256_and_self_is_distinct_under_rpc(self):
+        base = next(sample_events())
+        maximum = str(2**256 - 1)
+        event = dict(base, id="test-observation", from_address=DEMO_ADDRESS, to_address=DEMO_ADDRESS,
+                     contract=TOKEN, asset=f"eip155:1/erc20:{TOKEN}", kind="erc20_transfer", log_index=0,
+                     raw_amount=maximum, status="confirmed", decimals=None)
+        def crawler(address, *, start, end, **kwargs):
+            return dict(chain_id=1,address=address,from_block=start,to_block=end,events=[event],
+                        coverage="Fixture RPC", provider="fixture", provider_finalized_block=end,
+                        blocks=[dict(number=start,hash=event["block_hash"],parent_hash="0x"+"ab"*32)])
+        rpc = Collection(self.store, "https://ethereum-rpc.publicnode.com", crawler=crawler)
+        cw = Casework(self.store, rpc)
+        rpc.after_window = cw.evaluate_in
+        height = event["block_number"]
+        wid = rpc.create_watch("Observed", "rpc", DEMO_ADDRESS, height, height)["id"]
+        for direction in ("in","out","self","any"):
+            cw.create_rule(wid, direction, direction, TOKEN, maximum)
+        cw.create_rule(wid, "other asset", "self", VAULT, "0")
+        self.assertEqual(rpc.run(wid)["state"], "complete")
+        hits = cw.inbox(wid)
+        self.assertEqual({a["rule_name"] for a in hits}, {"self", "any"})
+        self.assertEqual({a["direction"] for a in hits}, {"self"})
+        self.assertEqual(self.work.inbox(self.watch), [])
+        packet = cw.export(cw.open_case(hits[0]["id"], "Fixture RPC review")["id"])
+        self.assertTrue(verify(packet))
+        self.assertEqual(packet["case"]["alerts"][0]["evidence"]["witness"]["source"], "rpc")
+
+    def test_rule_input_bounds(self):
+        invalid = [dict(minimum=x) for x in (True, 1, "-1", "1e9", "", "01", str(2**256))]
+        invalid.extend([dict(asset="ETH"), dict(asset="https://provider"), dict(direction="both"), dict(name="\0")])
+        for params in invalid:
+            with self.subTest(params=params), self.assertRaises(ValueError):
+                self.rule(**params)
+        rule = self.rule()
+        with self.assertRaises(ValueError):
+            self.rule()
+        with self.assertRaises(ValueError):
+            self.work.set_rule(rule["id"], 1)
+        self.assertEqual(len(self.work.rules(self.watch)), 1)
+
+    def test_atomic_rollback_on_evaluation_error(self):
+        self.rule()
+        def interrupted(db, watch):
+            self.work.evaluate_in(db, watch)
+            raise RuntimeError("simulated interruption")
+        self.collection.after_window = interrupted
+        self.assertEqual(self.collection.run(self.watch)["state"], "failed")
+        self.assertEqual(self.work.inbox(self.watch), [])
+        self.assertEqual(self.collection.overview(self.watch)["coverage"]["observed_blocks"], 0)
+        self.connect()
+        self.assertEqual(self.collection.run(self.watch)["state"], "active")
+        self.assertEqual(len(self.work.inbox(self.watch)), 2)
+
+    def test_concurrent_evaluation_closing_and_duplicate_attachment(self):
+        self.observe()
+        self.rule()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            totals = list(pool.map(lambda _: self.work.evaluate(self.watch)["created"], range(3)))
+        self.assertEqual(sum(totals), 3)
+        first, second, _ = self.work.inbox(self.watch)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            ids = list(pool.map(lambda _: self.work.open_case(first["id"], "Shared review")["id"], range(3)))
+        self.assertEqual(len(set(ids)), 1)
+        self.work.attach(ids[0], second["id"])
+        self.work.attach(ids[0], second["id"])
+        self.work.set_case(ids[0], "closed")
+        self.work.set_case(ids[0], "closed")
+        history = self.work.detail(ids[0])["history"]
+        self.assertEqual([r["action"] for r in history], ["opened", "attached", "attached", "closed"])
+
+    def test_case_scope_and_transitions(self):
+        cid, alerts = self.open()
+        other = self.collection.create_watch("Second", "synthetic", DEMO_ADDRESS, FIXTURE_START, FIXTURE_END)["id"]
+        self.rule(watch=other)
+        self.collection.run(other)
+        with self.assertRaises(ValueError):
+            self.work.attach(cid, self.work.inbox(other)[0]["id"])
+        with self.assertRaises(ValueError):
+            self.work.open_case(alerts[0]["id"], "Different")
+        self.work.note(cid, "Observed top-level ETH transfer.")
+        self.work.set_case(cid, "closed")
+        for fn, args in [(self.work.attach, (cid, alerts[1]["id"])), (self.work.note, (cid, "No edits"))]:
+            with self.assertRaises(ValueError):
+                fn(*args)
+        self.work.set_case(cid, "open")
+        self.work.attach(cid, alerts[1]["id"])
+        self.work.triage(alerts[0]["id"], "reviewed")
+        self.connect()
+        detail = self.work.detail(cid)
+        self.assertEqual(detail["status"], "open")
+        self.assertEqual([h["action"] for h in detail["history"]],
+                         ["opened","attached","note","closed","reopened","attached"])
+        self.assertEqual([h["status"] for h in next(
+            a for a in detail["alerts"] if a["id"] == alerts[0]["id"])["triage"]], ["new","reviewed"])
+        self.assertEqual(self.work.cases(self.watch)[0]["id"], cid)
+
+    def test_inbox_filter_and_cursor(self):
+        self.rule()
+        self.observe()
+        all_ids = [r["id"] for r in self.work.inbox(self.watch)]
+        first = self.work.inbox(self.watch, limit=1)[0]
+        self.work.triage(first["id"], "dismissed")
+        self.assertEqual([r["id"] for r in self.work.inbox(self.watch, "new", before_id=first["id"])], all_ids[1:])
+        self.assertEqual([r["id"] for r in self.work.inbox(self.watch, "dismissed")], all_ids[:1])
+        for call in [lambda:self.work.inbox(self.watch, "bad"), lambda:self.work.inbox(self.watch, limit=0),
+                     lambda:self.work.cases(self.watch, before_id=True), lambda:self.work.triage(first["id"], "open")]:
+            with self.assertRaises(ValueError):
+                call()
+
+    def test_offline_export_after_restart_carries_observed_empty_and_missing(self):
+        cid, _ = self.open()
+        self.connect()
+        packet = self.work.export(cid)
+        case = packet["case"]
+        self.assertEqual(case["coverage"]["observed_ranges"], [[FIXTURE_START,FIXTURE_START+3]])
+        self.assertEqual(case["coverage"]["empty_ranges"], [[FIXTURE_START,FIXTURE_START]])
+        self.assertEqual(case["coverage"]["unobserved_ranges"], [[FIXTURE_START+4,FIXTURE_END]])
+        path = self.db_path.with_suffix(".json")
+        path.write_text(encode(packet))
+        script = Path(__file__).resolve().parents[1] / "watch_cases.py"
+        ok = subprocess.run([sys.executable, str(script), "--verify", str(path)], capture_output=True, text=True)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertIn(packet["sha256"], ok.stdout)
+        case["title"] = "Changed"
+        path.write_text(json.dumps(packet))
+        bad = subprocess.run([sys.executable, str(script), "--verify", str(path)], capture_output=True)
+        self.assertNotEqual(bad.returncode, 0)
+
+    def test_verifier_rejects_inconsistent_provenance_even_with_new_checksum(self):
+        cid, _ = self.open()
+        packet = self.work.export(cid)
+        for change in (
+                lambda c:c["alerts"][0]["rule"].update(min_raw=str(2**256-1)),
+                lambda c:c["coverage"].update(unobserved_ranges=[]),
+                lambda c:c.update(status="closed"),
+                lambda c:c["alerts"][0]["evidence"]["witness"].update(source="rpc"),
+                lambda c:c["alerts"][0].update(case_id=cid+1),
+                lambda c:c["alerts"][0].update(triage=[])):
+            forged = copy.deepcopy(packet)
+            change(forged["case"])
+            del forged["sha256"]
+            forged["sha256"] = digest(forged)
+            with self.assertRaises(ValueError):
+                verify(forged)
+
+    def test_synthetic_verification_compares_observations_with_bundled_source(self):
+        cid, _ = self.open()
+        packet = self.work.export(cid)
+        alert = packet["case"]["alerts"][0]
+        alert["raw_amount"] = alert["evidence"]["raw_amount"] = "42"
+        alert["evidence_sha256"] = digest(alert["evidence"])
+        del packet["sha256"]
+        packet["sha256"] = digest(packet)
+        with self.assertRaisesRegex(ValueError, "bundled synthetic source"):
+            verify(packet)
+
+    def test_cli_rejects_duplicate_keys_and_oversized_input(self):
+        path = self.db_path.with_suffix(".json")
+        script = Path(__file__).resolve().parents[1] / "watch_cases.py"
+        for payload in (b'{"sha256":"first","sha256":"second"}', b" "*(16*1024*1024)+b"\n{}"):
+            path.write_bytes(payload)
+            result = subprocess.run([sys.executable, str(script), "--verify", str(path)], capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"verification failed", result.stderr)
+
+    def test_export_refuses_changed_stored_evidence(self):
+        cid, alerts = self.open()
+        with self.store.db() as db:
+            db.execute("UPDATE events SET raw_amount='0' WHERE dataset='synthetic' AND id=?", (alerts[0]["event_id"],))
+        with self.assertRaisesRegex(ValueError,"observation or witness changed"):
+            self.work.export(cid)
+
+    def test_last_note_slot_is_atomic_and_reserves_attachments_and_closure(self):
+        cid, alerts = self.open()
+        # Two entries already exist. Leave one note, 31 attachments and one closure available.
+        with self.store.db() as db:
+            db.executemany("INSERT INTO case_history(case_id,action,text,at) VALUES(?,'note','Earlier',?)",
+                           [(cid, now())] * (MAX_HISTORY - 2 - MAX_LINKS - 1))
+        def add(_):
+            try:
+                self.work.note(cid, "Last ordinary note")
+                return True
+            except ValueError:
+                return False
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sum(pool.map(add, range(2))), 1)
+        self.work.attach(cid, alerts[1]["id"])
+        self.work.set_case(cid, "closed")
+        self.assertTrue(verify(self.work.export(cid)))
+
+    def test_last_triage_slot_is_atomic_and_preserves_state_on_rejection(self):
+        cid, alerts = self.open()
+        aid = alerts[0]["id"]
+        with self.store.db() as db:
+            db.executemany("INSERT INTO case_triage(alert_id,status,at) VALUES(?,?,?)",
+                           ((aid, "new" if i % 2 == 0 else "reviewed", now()) for i in range(1, MAX_TRIAGE - 1)))
+        self.work.triage(aid, "dismissed")
+        self.assertEqual(self.work.triage(aid, "dismissed")["status"], "dismissed")
+        with self.assertRaisesRegex(ValueError, "triage history limit"):
+            self.work.triage(aid, "new")
+        exported = self.work.export(cid)["case"]["alerts"][0]
+        self.assertEqual(exported["triage_total"], MAX_TRIAGE)
+        self.assertEqual(exported["status"], "dismissed")
+
+    def test_full_case_with_maximum_unicode_notes_and_all_triage_rows_exports(self):
+        # Reach the maximum links with two native observations for each of sixteen rules.
+        for i in range(MAX_LINKS // 2):
+            self.rule(name="🪙" * 98 + str(i))
+        self.collection.run(self.watch)
+        alerts = self.work.inbox(self.watch)
+        self.assertEqual(len(alerts), MAX_LINKS)
+        cid = self.work.open_case(alerts[0]["id"], "🪙" * 120)["id"]
+        for alert in alerts[1:]:
+            self.work.attach(cid, alert["id"])
+        at = now()
+        with self.store.db() as db:
+            for alert in alerts:
+                aid = alert["id"]
+                db.executemany("INSERT INTO case_triage(alert_id,status,at) VALUES(?,?,?)",
+                               ((aid, "dismissed" if i % 2 else "reviewed", at) for i in range(1, MAX_TRIAGE)))
+                db.execute("UPDATE case_alerts SET status='dismissed' WHERE id=?", (aid,))
+            available = MAX_HISTORY - (MAX_LINKS + 1) - 1
+            db.executemany("INSERT INTO case_history(case_id,action,text,at) VALUES(?,'note',?,?)",
+                           [(cid, "🪙" * 1000, at)] * available)
+        with self.assertRaisesRegex(ValueError, "Case history limit"):
+            self.work.note(cid, "Over budget")
+        self.work.set_case(cid, "closed")
+        with self.assertRaisesRegex(ValueError, "Case history limit"):
+            self.work.set_case(cid, "open")
+        packet = self.work.export(cid)
+        self.assertEqual((packet["case"]["history_total"], packet["case"]["status"]), (MAX_HISTORY, "closed"))
+        self.assertEqual(sum(a["triage_total"] for a in packet["case"]["alerts"]), MAX_LINKS * MAX_TRIAGE)
+        size = len(encode(packet).encode())
+        self.assertLess(size, MAX_PACKET_BYTES // 2)
+        self.assertTrue(verify(packet))
+
+    def test_export_never_silently_omits_history(self):
+        cid, _ = self.open()
+        with self.store.db() as db:
+            db.executemany("INSERT INTO case_history(case_id,action,text,at) VALUES(?,'note','Repeated','fixture')",
+                           [(cid,)]*1024)
+        self.assertEqual(len(self.work.detail(cid)["history"]), 1024)
+        with self.assertRaisesRegex(ValueError,"1,024"):
+            self.work.export(cid)
