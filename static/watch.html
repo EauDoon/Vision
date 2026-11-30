@@ -64,6 +64,8 @@
       </section>
       <section class="panel"><h2>Investigations</h2><ul id="cases" class="records"></ul><button id="more-cases" type="button" hidden>Load older investigations</button>
         <article id="case-detail" hidden><div class="section-head"><h3 id="case-heading"></h3><a id="packet" download>Download case packet</a></div><p id="case-meta"></p>
+        <details><summary>Compare two case exports offline</summary>
+        <p>Save the two packets under different names. From the Vision checkout, run <code>python3 compare_cases.py earlier.json later.json</code> to inspect coverage, new attachments and review history. Add <code>--format html</code> and redirect the output to a file for a printable report.</p></details>
         <ul id="evidence" class="records"></ul>
         <form id="note-form" class="row"><label>Case note<textarea id="case-note" required maxlength="500" rows="2"></textarea></label><button type="submit">Add note</button></form>
         <h3>Case history</h3><ol id="history"></ol>
