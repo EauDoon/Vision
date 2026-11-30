@@ -50,12 +50,24 @@ def exercise_watch(page, expect, base, root):
     case = json.loads(path.read_text())["case"]
     assert case["status"] == "closed" and len(case["alerts"]) == 2
     subprocess.run([sys.executable, str(root / "watch_cases.py"), "--verify", str(path)], check=True)
+    page.get_by_text("Hand off this case for review", exact=True).click()
+    expect(page.locator("#handoff-example")).to_contain_text("vision-investigation-" + str(case["id"]) + ".json")
     with tempfile.TemporaryDirectory() as temp:
         output = Path(temp) / "comparison.html"
         with output.open("wb") as report:
             subprocess.run([sys.executable, str(root / "compare_cases.py"), str(earlier), str(path),
                             "--format", "html"], stdout=report, check=True)
-        offline = page.context.browser.new_context(offline=True)
+        incident = Path(temp) / "incident.json"
+        intake = Path(temp) / "intake.html"
+        tool = str(root / "incident_handoff.py")
+        question = "Which finalized window witnessed the second incoming receipt?"
+        attention = case["alerts"][-1]
+        subprocess.run([sys.executable, tool, "prepare", str(path), "--title", "Treasury receipt handoff",
+                        "--by", "Research desk", "--purpose", "Review saved coverage", "--question",
+                        str(attention["id"]), question, "--output", str(incident)], check=True)
+        subprocess.run([sys.executable, tool, "inspect", str(incident), "--format", "html",
+                        "--output", str(intake)], check=True)
+        offline = page.context.browser.new_context(offline=True, java_script_enabled=False)
         try:
             result = offline.new_page()
             requests = []
@@ -65,6 +77,13 @@ def exercise_watch(page, expect, base, root):
             expect(result.get_by_role("table", name="Case attachments")).to_contain_text("fixture:eth:5")
             expect(result.get_by_role("table", name="Coverage changes")).to_contain_text("1100004–1100007")
             expect(result.get_by_text("Verified both incoming fixture records.", exact=True)).to_be_visible()
+            for width in (1280, 390, 320):
+                result.set_viewport_size({"width": width, "height": 860})
+                assert result.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            result.goto(intake.as_uri())
+            expect(result.locator("#questions li").filter(has_text=question)).to_be_visible()
+            expect(result.locator("body")).to_contain_text(attention["event_id"])
+            expect(result.locator("body")).to_contain_text("Research desk")
             for width in (1280, 390, 320):
                 result.set_viewport_size({"width": width, "height": 860})
                 assert result.evaluate("document.documentElement.scrollWidth <= innerWidth")
