@@ -80,7 +80,7 @@ def _http_send(url, payload, deadline):
         addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
         if not addresses or any(not ipaddress.ip_address(row[4][0]).is_global for row in addresses):
             raise TransportError('RPC provider must resolve to public network addresses.')
-        request = Request(url, json.dumps(payload).encode(), {'Content-Type': 'application/json', 'User-Agent': 'Vision/1.0'})
+        request = Request(url, json.dumps(payload).encode(), {'Content-Type': 'application/json', 'User-Agent': 'Vision/2.0'})
         # Do not inherit proxy credentials or allow redirect-based endpoint changes.
         from urllib.request import ProxyHandler
         timeout = min(15, _remaining(deadline))
