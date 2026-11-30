@@ -1,0 +1,44 @@
+# Compare two case exports offline
+
+An investigator can save a case, continue collecting and reviewing, then compare the original export with a later one. The comparison reads two JSON files. It works after the local server is stopped and with the database unavailable.
+
+## Run a comparison
+
+In **Watch investigations**, open a case and choose **Download case packet**. Save it as `earlier.json`. After more collection or review, save a second export as `later.json`. Run these commands from the Vision checkout, using paths to your files.
+
+```sh
+python3 compare_cases.py earlier.json later.json
+python3 compare_cases.py earlier.json later.json --format json > changes.json
+python3 compare_cases.py earlier.json later.json --format html > review.html
+```
+
+Use a new destination filename for each redirected report. The shell opens that file before running the command. The HTML opens directly in a browser, prints without a server, and includes case notes from the compared history. It works with JavaScript and network access disabled.
+
+Each input must pass the same evidence verification as `python3 watch_cases.py --verify FILE`. The command reports which input failed and exits with status 1 before writing a comparison. It accepts files up to 16 MiB each. Valid differing or incompatible inputs produce an ordinary comparison and exit with status 0. Automation can read the JSON `relationship` field.
+
+## Read the result
+
+| JSON relationship | Meaning |
+| --- | --- |
+| `identical` | Both verified packets have the same canonical content digest. |
+| `forward-consistent` | The right packet contains additions consistent with extending the left packet. Shared observations and review history agree. |
+| `reverse-consistent` | The left packet contains additions consistent with extending the right packet. |
+| `order-indeterminate` | The content differs, but reversible settings such as a watch name or rule toggle do not establish which snapshot came first. |
+| `divergent` | The records conflict. The report identifies differences such as a rewritten review history, contradictory evidence, or changes pointing in opposite directions. |
+| `different-scope` | The case, watch, source, range or opening record differs. Both packets are summarized individually and cross-case changes are withheld. |
+
+Both inputs identify the watched source, address and inclusive block range. A watch or case number identifies a record locally. Independent SQLite databases can reuse these numbers, and a backup can be opened and edited along two different paths. Every comparison reports `origin: unproven`. Even identical packets cannot authenticate a database, author or export time.
+
+The coverage section identifies newly observed, newly observed empty, and left-only blocks. Observed event counts cover the entire bounded watch. Attached alerts represent a subset of that evidence and several alerts can reference the same event. The JSON includes attachment event IDs, per-alert evidence hashes, rule information, triage changes and history after the shared prefix. Joined records with contradictory witnesses are reported as conflicts.
+
+## Worked acceptance case
+
+Vision 2.0 produced the two input files during a real watch session. The first contained one alert from four observed blocks. The app was terminated, reopened against the same database, and collected its second window. A reviewer attached another alert, added a note and closed the case.
+
+Vision 2.1 verified both original digests. It identified the four additional observed blocks (1100004–1100007), the newly observed empty block (1100007), the increase from three events to six, and the second attached alert on block 1100005. Swapping the files reversed the reported direction. An independent exercise also compared branch histories from a database backup and cases from separate databases with the same local IDs.
+
+The earlier verifier accepted a recalculated synthetic packet checksum after its parent hash and coverage wording had been changed. The updated verifier checks the parent against the bundled synthetic source and the coverage statement against the declared source. It also checks links and measurements across the evidence, rules and histories. For RPC sources, it verifies internal consistency using the exported evidence. The comparison does not contact a provider.
+
+## Compatibility
+
+The `vision/watch-case@1` input format is unchanged. Existing genuine Vision 2.0 exports remain readable. Malformed or contradictory inputs that previously passed can now fail. The comparison emits a separate `vision/watch-case-comparison@1` report. It reads no SQLite database and requires no migration.

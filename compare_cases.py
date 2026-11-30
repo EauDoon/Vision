@@ -1,0 +1,195 @@
+"""Compare two exported Vision cases offline and render a reviewable report."""
+import argparse
+from html import escape
+import json
+import sys
+import unicodedata
+
+from watch_cases import read_packet
+from watch_compare import compare
+
+
+LABELS = {
+    "identical": "Identical packet content",
+    "forward-consistent": "Right packet is consistent with an extension of the left",
+    "reverse-consistent": "Left packet is consistent with an extension of the right",
+    "order-indeterminate": "The differences do not establish an order",
+    "divergent": "The snapshots contain conflicting evidence or history",
+    "different-scope": "Different case or watch scope",
+}
+COUNTS = {
+    "observed_blocks": "Observed blocks",
+    "unobserved_blocks": "Unobserved blocks",
+    "observed_events": "Observed events in the watch",
+    "attached_alerts": "Alerts attached to the case",
+    "attached_unique_events": "Distinct events behind those alerts",
+    "history_entries": "Case history entries",
+}
+COVERAGE = {
+    "observed_gained": "Observed on right only",
+    "observed_lost": "Observed on left only",
+    "empty_gained": "Observed empty on right only",
+    "empty_lost": "Observed empty on left only",
+}
+
+
+def display(value):
+    if value is None:
+        return "—"
+    if isinstance(value, (list, dict)):
+        value = json.dumps(value, ensure_ascii=False, sort_keys=True)
+    return "".join(f"\\u{ord(c):04x}" if unicodedata.category(c) in ("Cc", "Cf", "Cs") else c
+                   for c in str(value))
+
+
+def intervals(ranges):
+    return ", ".join(str(lo) if lo == hi else f"{lo}–{hi}" for lo, hi in ranges) or "None"
+
+
+def sections(report):
+    left, right = report["before"], report["after"]
+    yield "Input packets", ("Field", "Left", "Right"), [
+        ("SHA-256", left["sha256"], right["sha256"]),
+        ("Source", left["scope"]["source"], right["scope"]["source"]),
+        ("Address", left["scope"]["address"], right["scope"]["address"]),
+        ("Block range", f'{left["scope"]["start"]}–{left["scope"]["end"]}',
+         f'{right["scope"]["start"]}–{right["scope"]["end"]}'),
+        ("Watch", left["watch_name"], right["watch_name"]),
+        ("Watch ID", left["scope"]["watch_id"], right["scope"]["watch_id"]),
+        ("Case title", left["case_title"], right["case_title"]),
+        ("Case ID", left["scope"]["case_id"], right["scope"]["case_id"]),
+        ("Case state", left["status"], right["status"]),
+    ]
+    if report["scope_differences"]:
+        yield "Incompatible fields", ("Field",), [(key,) for key in report["scope_differences"]]
+    if report["relationship"] == "different-scope":
+        return
+    yield "Snapshot counts", ("Measure", "Left", "Right"), [
+        (label, left["counts"][key], right["counts"][key]) for key, label in COUNTS.items()]
+    yield "Coverage changes", ("Observation", "Inclusive block range"), [
+        (label, intervals(report["coverage"][key])) for key, label in COVERAGE.items()]
+    alerts = report["alerts"]
+    attachments = []
+    for side, key in (("Right", "added"), ("Left", "removed")):
+        for item in alerts[key]:
+            attachments.append((side, item["id"], item["rule_id"], item["rule_name"], item["block_number"],
+                                item["event_id"], item["direction"], item["raw_amount"], item["asset"], item["status"]))
+    if attachments:
+        yield "Case attachments", ("Snapshot", "Alert ID", "Rule ID", "Rule", "Block", "Event",
+                                   "Direction", "Raw amount", "Asset", "State"), attachments
+    moves = alerts["status_changes"]
+    if moves:
+        yield "Alert state changes", ("Alert ID", "Left", "Right"), [(m["id"], m["before"], m["after"]) for m in moves]
+    triage = []
+    for change in alerts["triage_changes"]:
+        for side, tail in [("Left", "before_only"), ("Right", "after_only")]:
+            for entry in change[tail]:
+                triage.append((side, change["id"], entry["id"], entry["status"]))
+    if triage:
+        yield "Alert triage history", ("Snapshot", "Alert ID", "Entry", "State"), triage
+    history = report["history"]
+    entries = []
+    for side, tail in [("Left", "before_only"), ("Right", "after_only")]:
+        for item in history[tail]:
+            entries.append((side, item["id"], item["action"], item.get("alert_id"), item.get("text", "")))
+    if entries:
+        yield f'Case history after {history["common_prefix"]} shared entries', ("Snapshot", "Entry", "Action", "Alert ID", "Note"), entries
+    rule_changes = report["rules"]["enabled_changes"]
+    if rule_changes:
+        yield "Rule settings", ("Rule ID", "Left", "Right"), [
+            (r["id"], r["before"], r["after"]) for r in rule_changes]
+    metadata = report.get("metadata_changes", [])
+    if metadata:
+        yield "Case and watch metadata", ("Field", "Left", "Right"), [
+            (m["field"], m["before"], m["after"]) for m in metadata]
+    if report["conflicts"]:
+        facts = []
+        for conflict in report["conflicts"]:
+            details = []
+            for key, value in conflict.items():
+                if key == "kind":
+                    continue
+                if key == "ranges":
+                    value = intervals(value)
+                elif key == "directions":
+                    value = " and ".join(value)
+                label = {"id": "Record", "before": "Left", "after": "Right"}.get(key, key.replace("_", " ").capitalize())
+                details.append(f"{label} = {value}")
+            facts.append((conflict["kind"], " · ".join(details)))
+        yield "Conflicts", ("Disagreement", "Evidence"), facts
+
+
+def render_text(report):
+    lines = ["Vision case comparison", LABELS[report["relationship"]],
+             "Origin unproven. Local identifiers and consistent histories cannot identify a shared database."]
+    for title, header, rows in sections(report):
+        lines.extend(("", title, " | ".join(header)))
+        lines.extend(" | ".join(display(v) for v in row) for row in rows)
+    lines.extend(("", "Evidence limits", *report["limits"]))
+    return "\n".join(lines) + "\n"
+
+
+STYLE = """
+:root{color-scheme:light;font:16px/1.5 system-ui,sans-serif;color:#193a30;background:#f4f3eb}
+*{box-sizing:border-box}body{max-width:76rem;margin:0 auto;padding:clamp(1rem,4vw,3.4rem)}
+header{padding-bottom:1rem;border-bottom:2px solid #194c3c}h1{margin:0;font:500 clamp(2rem,6vw,3.6rem) Georgia,serif}
+h2{font-size:1.25rem;margin:1.7rem 0 .5rem}.outcome{font-weight:700}p{max-width:80ch}
+.scroll{overflow:auto;background:#fffef8;border:1px solid #bbcbbf}table{width:100%;border-collapse:collapse}
+th,td{text-align:left;vertical-align:top;padding:.55rem .8rem;border-bottom:1px solid #dce2d9;overflow-wrap:anywhere}
+th{background:#e4eee3}tbody tr:last-child td{border:0}li{margin:.3rem 0}
+@media print{body{background:white;padding:0;font-size:10pt}.scroll{overflow:visible}h2{break-after:avoid}tr{break-inside:avoid}}
+"""
+
+
+def render_html(report):
+    def cell(tag, value):
+        return f"<{tag}>{escape(display(value))}</{tag}>"
+    output = ['<!doctype html><html lang="en"><head><meta charset="utf-8">',
+              '<meta name="viewport" content="width=device-width, initial-scale=1">',
+              "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">",
+              "<title>Vision case comparison</title><style>", STYLE, "</style></head><body><main>",
+              "<header><h1>Case comparison</h1><p class=\"outcome\">", escape(LABELS[report["relationship"]]),
+              "</p><p>Origin unproven. Local identifiers and consistent histories cannot identify a shared database.</p></header>"]
+    for title, header, rows in sections(report):
+        output += ["<section><h2>", escape(title), '</h2><div class="scroll"><table aria-label="',
+                   escape(title, quote=True), '"><thead><tr>']
+        output.extend(cell("th", h) for h in header)
+        output.append("</tr></thead><tbody>")
+        for row in rows:
+            output.append("<tr>" + "".join(cell("td", value) for value in row) + "</tr>")
+        output.append("</tbody></table></div></section>")
+    output.append("<section><h2>Evidence limits</h2><ul>")
+    output.extend(cell("li", limit) for limit in report["limits"])
+    output.append("</ul></section></main></body></html>")
+    return "".join(output) + "\n"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("left", metavar="LEFT.json", help="First case export")
+    parser.add_argument("right", metavar="RIGHT.json", help="Second case export")
+    parser.add_argument("--format", choices=("text", "json", "html"), default="text",
+                        help="Text summary, machine-readable differences, or self-contained HTML")
+    args = parser.parse_args(argv)
+    packets = []
+    for side, path in (("Left", args.left), ("Right", args.right)):
+        try:
+            packets.append(read_packet(path))
+        except (OSError, ValueError, RecursionError):
+            parser.exit(1, f"{side} input failed verification. Check the local file, scope and evidence.\n")
+    try:
+        result = compare(*packets)
+        if args.format == "json":
+            rendered = json.dumps(result, ensure_ascii=True, indent=2, allow_nan=False) + "\n"
+        elif args.format == "html":
+            rendered = render_html(result)
+        else:
+            rendered = render_text(result)
+    except (ValueError, RecursionError):
+        parser.exit(1, "Unable to compare the verified packets.\n")
+    sys.stdout.write(rendered)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

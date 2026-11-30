@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import json
 import re
 
-from chain import normalize_address
+from chain import DEFAULT_HOSTS, normalize_address
 from store import DEMO_ADDRESS, FIELDS, HASH, digest, encode, now, sample_events
+from watch_collection import EVENT_BUDGET, FIXTURE_END, FIXTURE_START, LIMITS, WINDOW, _fixture_hash
 
 DIRECTIONS = ("any", "in", "out", "self")
 INBOX_STATES = ("new", "reviewed", "dismissed")
@@ -378,28 +380,75 @@ def _require(condition, message):
         raise ValueError(message)
 
 
+def _fields(row, names):
+    _require(type(row) is dict and set(row) == set(names.split()), "Unexpected or missing packet fields.")
+
+
+def _integer(value, low, high):
+    _require(type(value) is int and low <= value <= high, "Invalid integer measurement.")
+    return value
+
+
+def _timestamp(value):
+    _require(isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:Z|\+00:00)", value),
+             "Invalid UTC timestamp.")
+    datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
 def _heights(ranges, first, last):
+    _require(isinstance(ranges, list) and len(ranges) <= last-first+1, "Malformed block coverage ranges.")
     heights = set()
-    previous = first - 1
+    previous = first - 2
     for pair in ranges:
         _require(isinstance(pair, list) and len(pair) == 2, "Malformed block coverage range.")
         a, b = pair
-        _require(type(a) is int and type(b) is int and first <= a <= b <= last and a > previous,
-                 "Coverage ranges overlap or fall outside the watch.")
+        _integer(a, first, last)
+        _integer(b, a, last)
+        _require(a > previous + 1, "Coverage ranges overlap, touch, or are out of order.")
         heights.update(range(a, b + 1))
         previous = b
     return heights
 
 
+def _verify_coverage(watch, coverage, fixture):
+    _fields(coverage, "observed_ranges unobserved_ranges empty_ranges observed_blocks requested_blocks event_count limits")
+    first, last = watch["start"], watch["end"]
+    _integer(first, 0, 2**53-2)
+    _integer(last, first, min(first+127, 2**53-2))
+    observed = _heights(coverage["observed_ranges"], first, last)
+    missing = _heights(coverage["unobserved_ranges"], first, last)
+    empty = _heights(coverage["empty_ranges"], first, last)
+    _require(coverage["limits"] == LIMITS[watch["source"]], "Coverage limits disagree with the source.")
+    _integer(coverage["requested_blocks"], last-first+1, last-first+1)
+    count = _integer(coverage["observed_blocks"], len(observed), len(observed))
+    _integer(coverage["event_count"], len(observed - empty), EVENT_BUDGET)
+    _require(observed == set(range(first, first+count)) and missing == set(range(first+count,last+1))
+             and empty <= observed and (not missing or count % WINDOW == 0),
+             "Coverage disagrees with committed watch windows.")
+    if fixture:
+        _require(watch["address"] == DEMO_ADDRESS and FIXTURE_START <= first <= last <= FIXTURE_END,
+                 "Unknown synthetic scope.")
+        fixture_heights = [e["block_number"] for e in fixture.values() if e["block_number"] in observed]
+        _require(empty == observed.difference(fixture_heights) and len(fixture_heights) == coverage["event_count"],
+                 "Coverage disagrees with the bundled synthetic source.")
+    return observed - empty
+
+
 def _verify_history(case, alerts):
     entries = case["history"]
-    _require(1 <= len(entries) == case["history_total"] <= MAX_HISTORY, "Incomplete case history.")
+    _require(isinstance(entries, list), "Invalid case history.")
+    _integer(case["history_total"], 1, MAX_HISTORY)
+    _require(len(entries) == case["history_total"], "Incomplete case history.")
     state, attachments, last_id = None, set(), 0
     for entry in entries:
+        _fields(entry, "id at action text alert_id")
+        _timestamp(entry["at"])
         entry_id = _id(entry["id"])
         _require(entry_id > last_id, "Case history is out of order.")
         last_id = entry_id
         action = entry["action"]
+        _require(action == "attached" or entry["alert_id"] is None, "Unexpected history alert.")
+        _require(action == "note" or entry["text"] == "", "Unexpected history text.")
         if (action == "opened" and state is None) or (action == "reopened" and state == "closed"):
             state = "open"
         elif action == "closed" and state == "open":
@@ -412,85 +461,168 @@ def _verify_history(case, alerts):
             _text(entry["text"], "Note", 1000)
         else:
             raise ValueError("Invalid case history transition.")
-    _require(attachments == alerts and state == case["status"], "Case history disagrees with linked evidence or state.")
+    _require(entries[1]["action"] == "attached" and attachments == alerts and state == case["status"],
+             "Case history disagrees with linked evidence or state.")
+
+
+def _verify_triage(alert, triage_ids):
+    entries = alert["triage"]
+    _integer(alert["triage_total"], 1, MAX_TRIAGE)
+    _require(isinstance(entries, list) and len(entries) == alert["triage_total"]
+             and entries[0]["status"] == "new" and entries[0]["at"] == alert["created_at"]
+             and entries[-1]["status"] == alert["status"], "Invalid alert triage history.")
+    previous_id, previous_status = 0, None
+    for entry in entries:
+        _fields(entry, "id status at")
+        _timestamp(entry["at"])
+        status = _choice(entry["status"], INBOX_STATES, "alert state")
+        ident = _id(entry["id"])
+        _require(ident > previous_id and ident not in triage_ids and status != previous_status,
+                 "Repeated or out-of-order triage history.")
+        triage_ids.add(ident)
+        previous_id, previous_status = ident, status
+
+
+def _verify_event(event, watch, fixture, observed):
+    _fields(event, " ".join([*FIELDS, "witness"]))
+    _text(event["id"], "Event identifier", 256)
+    _timestamp(event["timestamp"])
+    for key in ("from_address", "to_address"):
+        _require(normalize_address(event[key]) == event[key], "Invalid event address.")
+    _amount(event["raw_amount"])
+    witness = event["witness"]
+    _fields(witness, "block_number block_hash parent_hash window_start window_end observed_at scan_id provider finalized_tip source")
+    _timestamp(witness["observed_at"])
+    height = _integer(event["block_number"], watch["start"], watch["end"])
+    first = height - (height-watch["start"]) % WINDOW
+    last = min(first+WINDOW-1, watch["end"])
+    _integer(witness["window_start"], first, first)
+    _integer(witness["window_end"], last, last)
+    _integer(witness["block_number"], height, height)
+    _require(height in observed and witness["block_hash"] == event["block_hash"]
+             and witness["source"] == watch["source"], "Event or block witness falls outside this watch.")
+    _require(all(HASH.fullmatch(value) for value in (event["tx_hash"], event["block_hash"], witness["parent_hash"])),
+             "Invalid transaction or block hash.")
+    if event["contract"] is None:
+        _require(event["kind"] == "native_transfer" and event["asset"] == "ETH" and event["log_index"] is None
+                 and int(event["raw_amount"]) > 0, "Invalid native transfer.")
+        _integer(event["decimals"], 18, 18)
+    else:
+        _require(normalize_address(event["contract"]) == event["contract"] and event["kind"] == "erc20_transfer",
+                 "Invalid transfer contract.")
+        _integer(event["log_index"], 0, 2**63-1)
+        if event["decimals"] is not None:
+            _integer(event["decimals"], 0, 255)
+    if fixture:
+        _require(witness["scan_id"] is None and witness["finalized_tip"] is None
+                 and witness["provider"] == "bundled synthetic fixture" and witness["parent_hash"] == _fixture_hash(height-1),
+                 "Invalid bundled synthetic block witness.")
+        _require(fixture.get(event["id"]) == {field: event[field] for field in FIELDS},
+                 "Event disagrees with the bundled synthetic source.")
+    else:
+        _id(witness["scan_id"])
+        _integer(witness["finalized_tip"], last, 2**63-1)
+        _require(witness["provider"] == "operator-approved RPC" or witness["provider"] in DEFAULT_HOSTS,
+                 "Unknown RPC provider label.")
+        _require(event["status"] == "confirmed", "Missing confirmed transfer status.")
+        if event["contract"] is not None:
+            _require(event["asset"] == "eip155:1/erc20:" + event["contract"] and event["decimals"] is None,
+                     "Incorrect RPC transfer asset or decimals.")
+        if event["id"].startswith("eip155:1:"):
+            suffix = "native" if event["log_index"] is None else str(event["log_index"])
+            _require(event["id"] == f"eip155:1:{event['tx_hash']}:{suffix}", "Inconsistent transfer identifier.")
+    return _direction(event, watch["address"])
+
+
+def _verify_rule(alert, watch, direction):
+    event, rule = alert["evidence"], alert["rule"]
+    _fields(rule, "id watch_id name created_at direction enabled asset min_raw")
+    _text(rule["name"], "Rule name", 100)
+    _timestamp(rule["created_at"])
+    _choice(rule["direction"], DIRECTIONS, "direction")
+    _require(_asset(rule["asset"]) == rule["asset"] and type(rule["enabled"]) is bool, "Invalid rule metadata.")
+    _amount(rule["min_raw"])
+    _require(_id(rule["id"]) == _id(alert["rule_id"]) and _id(rule["watch_id"]) == watch["id"]
+             and alert["direction"] == direction and alert["rule_name"] == rule["name"]
+             and alert["asset"] == rule["asset"] and alert["raw_amount"] == event["raw_amount"]
+             and _matches(rule, direction, event), "Alert predicate or provenance mismatch.")
+
+
+def _consistent(records, key, value, message):
+    if key in records:
+        _require(records[key] == value, message)
+    else:
+        records[key] = value
 
 
 def _verify(packet):
-    _require(set(packet) == {"schema", "case", "integrity", "sha256"} and packet["schema"] == PACKET_SCHEMA,
-             "Unsupported case packet schema.")
+    _fields(packet, "schema case integrity sha256")
+    _require(packet["schema"] == PACKET_SCHEMA and packet["integrity"] == INTEGRITY, "Unsupported case packet schema.")
     _require(digest({k: v for k, v in packet.items() if k != "sha256"}) == packet["sha256"],
              "Case packet checksum mismatch.")
-    _require(packet["integrity"] == INTEGRITY, "Unexpected integrity statement.")
     case = packet["case"]
-    watch, coverage = case["watch"], case["coverage"]
-    address = normalize_address(watch["address"])
-    _require(watch["id"] == _id(case["watch_id"]), "Watch identifier mismatch.")
+    _fields(case, "id watch_id status title created_at watch coverage alerts history history_total")
     _id(case["id"])
+    _text(case["title"], "Case title", 120)
+    _timestamp(case["created_at"])
+    watch = case["watch"]
+    _fields(watch, "id name source address start end")
+    _require(_id(watch["id"]) == _id(case["watch_id"]), "Watch identifier mismatch.")
+    _require(_text(watch["name"], "Watch name", 80).isprintable(), "Invalid watch name.")
+    _require(normalize_address(watch["address"]) == watch["address"], "Invalid watch address.")
     source = _choice(watch["source"], ("rpc", "synthetic"), "source")
-    first, last = watch["start"], watch["end"]
-    _require(type(first) is int and type(last) is int and 0 <= first <= last < 2**53 and last-first < 128,
-             "Invalid watch range.")
-    observed = _heights(coverage["observed_ranges"], first, last)
-    missing = _heights(coverage["unobserved_ranges"], first, last)
-    empty = _heights(coverage["empty_ranges"], first, last)
-    _require(empty <= observed and not observed.intersection(missing) and len(observed | missing) == last-first+1,
-             "Inconsistent reported coverage.")
-    _require(coverage["requested_blocks"] == last-first+1 and coverage["observed_blocks"] == len(observed)
-             and type(coverage["event_count"]) is int and coverage["event_count"] >= len(observed - empty)
-             and bool(coverage["limits"]), "Coverage counts or limits are inconsistent.")
     fixture = {e["id"]: e for e in sample_events()} if source == "synthetic" else {}
-    if source == "synthetic":
-        _require(address == DEMO_ADDRESS and 1_100_000 <= first <= last <= 1_100_007, "Unknown synthetic scope.")
-        fixture_heights = [e["block_number"] for e in fixture.values() if e["block_number"] in observed]
-        _require(empty == observed.difference(fixture_heights) and len(fixture_heights) == coverage["event_count"],
-                 "Coverage disagrees with the bundled synthetic source.")
-    _require(1 <= len(case["alerts"]) <= MAX_LINKS, "Invalid case alert count.")
-    alert_ids, event_ids = set(), set()
-    for alert in case["alerts"]:
-        alert_id = _id(alert["id"])
-        _require(alert_id not in alert_ids and alert["watch_id"] == watch["id"] and alert["case_id"] == case["id"],
+    nonempty = _verify_coverage(watch, case["coverage"], fixture)
+    alerts = case["alerts"]
+    _require(isinstance(alerts, list) and 1 <= len(alerts) <= MAX_LINKS, "Invalid case alert count.")
+    alert_ids, triage_ids, hits = set(), set(), set()
+    events, inclusions, transactions = {}, {}, {}
+    blocks, block_heights, windows, scan_windows = {}, {}, {}, {}
+    rules, rule_names = {}, {}
+    for alert in alerts:
+        _fields(alert, "id watch_id rule_id rule_name event_id status direction asset raw_amount block_number "
+                       "created_at case_id evidence evidence_sha256 rule triage_total triage")
+        ident = _id(alert["id"])
+        _require(ident not in alert_ids and _id(alert["watch_id"]) == watch["id"] and _id(alert["case_id"]) == case["id"],
                  "Alert is duplicated or belongs to another watch or case.")
-        alert_ids.add(alert_id)
+        alert_ids.add(ident)
+        _timestamp(alert["created_at"])
         event, rule = alert["evidence"], alert["rule"]
-        direction, witness, height = _direction(event, address), event["witness"], event["block_number"]
-        _require(digest(event) == alert["evidence_sha256"] and event["id"] == alert["event_id"]
-                 and height == alert["block_number"] and height in observed-empty
-                 and witness["block_number"] == height and witness["block_hash"] == event["block_hash"]
-                 and witness["source"] == source and first <= witness["window_start"] <= height <= witness["window_end"] <= last,
-                 "Event or block witness disagrees with the watch.")
-        _require(all(HASH.fullmatch(value) for value in (event["tx_hash"], event["block_hash"], witness["parent_hash"])),
-                 "Invalid transaction or block hash.")
+        direction = _verify_event(event, watch, fixture, nonempty)
+        height = event["block_number"]
+        _integer(alert["block_number"], height, height)
+        _require(digest(event) == alert["evidence_sha256"] and alert["event_id"] == event["id"],
+                 "Alert evidence checksum or identifier mismatch.")
+        _verify_rule(alert, watch, direction)
+        _verify_triage(alert, triage_ids)
+        pair = (rule["id"], event["id"])
+        _require(pair not in hits, "Duplicate rule and event alert.")
+        hits.add(pair)
+        _consistent(events, event["id"], event, "Conflicting evidence for one transfer identifier.")
+        _consistent(inclusions, (event["tx_hash"], event["log_index"]), event["id"], "Duplicate transfer inclusion.")
+        _consistent(transactions, event["tx_hash"], height, "One transaction appears at different heights.")
+        _consistent(rules, rule["id"], rule, "Conflicting metadata for one rule.")
+        _consistent(rule_names, rule["name"], rule["id"], "Duplicate rule name.")
+        witness = event["witness"]
+        _consistent(blocks, height, witness, "Conflicting witnesses for one block.")
+        _consistent(block_heights, witness["block_hash"], height, "One block hash identifies two heights.")
+        start = witness["window_start"]
+        provenance = tuple(witness[k] for k in ("observed_at", "scan_id", "provider", "finalized_tip"))
+        _consistent(windows, start, provenance, "Conflicting witnesses for one window.")
         if source == "rpc":
-            _id(witness["scan_id"])
-            _require(type(witness["finalized_tip"]) is int and witness["finalized_tip"] >= witness["window_end"],
-                     "Missing RPC finality witness.")
-        else:
-            _require(witness["scan_id"] is None and witness["finalized_tip"] is None, "Unexpected synthetic RPC witness.")
-            _require(fixture.get(event["id"]) == {field: event[field] for field in FIELDS},
-                     "Event disagrees with the bundled synthetic source.")
-        event_ids.add(event["id"])
-        _choice(rule["direction"], DIRECTIONS, "direction")
-        _asset(rule["asset"])
-        _amount(rule["min_raw"])
-        _require(rule["id"] == _id(alert["rule_id"]) and rule["watch_id"] == watch["id"]
-                 and alert["direction"] == direction and alert["rule_name"] == rule["name"]
-                 and alert["asset"] == rule["asset"] and alert["raw_amount"] == event["raw_amount"]
-                 and _matches(rule, direction, event), "Alert predicate or provenance mismatch.")
-        triage = alert["triage"]
-        _require(1 <= len(triage) == alert["triage_total"] <= MAX_TRIAGE and triage[0]["status"] == "new"
-                 and triage[-1]["status"] == alert["status"], "Invalid alert triage history.")
-        previous = 0
-        for entry in triage:
-            _choice(entry["status"], INBOX_STATES, "alert state")
-            _require(_id(entry["id"]) > previous, "Alert triage history is out of order.")
-            previous = entry["id"]
-    _require(coverage["event_count"] >= len(event_ids), "Alert count exceeds observed evidence.")
+            _consistent(scan_windows, witness["scan_id"], start, "One scan identifies two windows.")
+    for height, witness in blocks.items():
+        if height-1 in blocks:
+            _require(blocks[height-1]["block_hash"] == witness["parent_hash"], "Adjacent block witnesses disagree.")
+    # Nonempty heights without linked alerts still contribute at least one observed event.
+    _require(case["coverage"]["event_count"] >= len(events) + len(nonempty - blocks.keys()),
+             "Linked and unlinked observations exceed the reported count.")
     _verify_history(case, alert_ids)
     return packet["sha256"]
 
 
 def verify(packet):
-    """Check an offline packet's checksum, provenance links, coverage and recorded workflow."""
+    """Check recorded claims against the schema and linked evidence, without contacting a provider."""
     try:
         return _verify(packet)
     except (KeyError, IndexError, TypeError, AttributeError, RecursionError, OverflowError) as exc:
@@ -506,17 +638,28 @@ def _unique_keys(pairs):
     return obj
 
 
+def read_packet(path):
+    """Read and verify one bounded UTF-8 JSON packet. Return its decoded object."""
+    def invalid_constant(_value):
+        raise ValueError("Non-finite JSON number.")
+    with open(path, "rb") as stream:
+        raw = stream.read(MAX_PACKET_BYTES + 1)
+    if len(raw) > MAX_PACKET_BYTES:
+        raise ValueError("Case packet exceeds 16 MiB.")
+    try:
+        packet = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_keys, parse_constant=invalid_constant)
+        verify(packet)
+    except RecursionError as exc:
+        raise ValueError("Case packet is nested too deeply.") from exc
+    return packet
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Check the checksum, evidence links, and scope of a saved Vision case.")
     parser.add_argument("--verify", required=True, metavar="FILE")
     args = parser.parse_args(argv)
     try:
-        with open(args.verify, "rb") as stream:
-            raw = stream.read(MAX_PACKET_BYTES + 1)
-        if len(raw) > MAX_PACKET_BYTES:
-            raise ValueError("Case packet exceeds 16 MiB.")
-        packet = json.loads(raw, object_pairs_hook=_unique_keys)
-        checksum = verify(packet)
+        checksum = read_packet(args.verify)["sha256"]
     except (OSError, ValueError, RecursionError):
         parser.exit(1, "Case verification failed. Check the file, packet checksum and internal evidence.\n")
     print(f"Verified case packet {checksum}")
