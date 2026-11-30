@@ -1,0 +1,142 @@
+"""End-to-end watch workflows across separate server processes, using only bundled samples."""
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+from store import DEMO_ADDRESS
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class WatchHTTP(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db = Path(tmp.name) / "index.sqlite3"
+        self.start()
+        self.addCleanup(self.stop)
+
+    def start(self):
+        env = dict(os.environ)
+        env.pop("VISION_RPC_URL", None)
+        self.proc = subprocess.Popen(
+            [sys.executable, "-u", str(ROOT / "app.py"), "--port", "0", "--db", str(self.db)],
+            env=env, stdout=subprocess.PIPE, text=True)
+        banner = self.proc.stdout.readline()
+        match = re.search(r"http://127.0.0.1:(\d+)", banner)
+        self.assertIsNotNone(match, banner)
+        self.port = int(match.group(1))
+
+    def stop(self):
+        self.proc.kill()
+        self.proc.wait(timeout=5)
+        self.proc.stdout.close()
+
+    def call(self, path, data=None, *, headers=None, method=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            options = {"Content-Type": "application/json", **(headers or {})}
+            conn.request(method or ("GET" if data is None else "POST"), "/api/watch/" + path,
+                         body=json.dumps(data) if data is not None else None, headers=options)
+            response = conn.getresponse()
+            payload = response.read()
+            return response.status, json.loads(payload) if response.getheader("Content-Type", "").startswith("application/json") else payload
+        finally:
+            conn.close()
+
+    def ok(self, path, data=None):
+        code, result = self.call(path, data)
+        self.assertIn(code, (200, 201), result)
+        return result
+
+    def watch(self, source="synthetic"):
+        return self.ok("create", dict(name="Audit sample", source=source, address=DEMO_ADDRESS,
+                       start=1100000, end=1100007))["id"]
+
+    def test_killed_process_resume_rules_case_and_offline_packet(self):
+        wid = self.watch()
+        self.ok("rule", dict(watch_id=wid, name="Incoming ETH", asset="native", direction="in", min_raw="1"))
+        first = self.ok("advance", {"watch_id":wid})
+        self.assertEqual(first["next_block"], 1100004)
+        self.assertEqual(first["coverage"]["unobserved_ranges"], [[1100004,1100007]])
+        initial = self.ok(f"inbox/{wid}")
+        self.assertEqual(len(initial), 1)
+        cid = self.ok("open", dict(alert_id=initial[0]["id"], title="Incoming receipts"))["id"]
+        self.ok("note", dict(case_id=cid, text="Check second window."))
+        self.stop()
+        self.start()
+        saved = self.ok(f"overview/{wid}")
+        self.assertEqual(saved, first)
+        before = self.ok(f"replay/{wid}?start=1100004&end=1100004")
+        self.assertEqual(before["coverage"]["observed_blocks"], 0)
+        result = self.ok("advance", {"watch_id":wid})
+        self.assertEqual(result["state"], "complete")
+        alerts = self.ok(f"inbox/{wid}?status=new")
+        self.assertEqual(len(alerts), 2)
+        second = alerts[0]["id"]
+        self.ok("triage", dict(alert_id=second, status="reviewed"))
+        self.ok("attach", dict(case_id=cid, alert_id=second))
+        self.ok("case-state", dict(case_id=cid, status="closed"))
+        self.assertEqual(self.ok("evaluate", {"watch_id":wid})["created"], 0)
+        self.assertEqual(self.ok(f"cases/{wid}")[0]["status"], "closed")
+        packet = self.ok(f"export/{cid}")
+        self.assertEqual(packet["case"]["coverage"]["empty_ranges"], [[1100000,1100000],[1100007,1100007]])
+        self.assertEqual(len(packet["case"]["alerts"]), 2)
+        path = self.db.with_suffix(".json")
+        path.write_text(json.dumps(packet))
+        self.stop()
+        check = subprocess.run([sys.executable, str(ROOT/"watch_cases.py"), "--verify", str(path)], capture_output=True)
+        self.assertEqual(check.returncode, 0, check.stderr)
+        self.start()
+        self.assertEqual(self.ok(f"export/{cid}"), packet)
+
+    def test_schedule_runs_due_window_on_reopen_and_archiving_pauses(self):
+        wid = self.watch()
+        self.ok("schedule", dict(watch_id=wid, interval_seconds=60))
+        self.stop()
+        self.start()
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            active = self.ok(f"overview/{wid}")
+            if active["coverage"]["observed_blocks"]:
+                break
+            time.sleep(0.1)
+        self.assertEqual(active["coverage"]["observed_blocks"], 4)
+        self.assertEqual(active["interval_seconds"], 60)
+        archived = self.ok("archive", dict(watch_id=wid, archived=True))
+        self.assertTrue(archived["archived"])
+        self.assertIsNone(archived["next_due"])
+        self.assertEqual(self.call("advance", {"watch_id":wid})[0], 400)
+        self.ok("archive", dict(watch_id=wid, archived=False))
+        self.assertEqual(self.ok("advance", {"watch_id":wid})["state"], "complete")
+
+    def test_api_boundaries_and_explicit_unavailable_provider(self):
+        wid = self.watch("rpc")
+        for path, body, headers, code in [
+            ("advance", {"watch_id":wid}, {"Origin":"https://foreign.example"}, 403),
+            ("advance", {"watch_id":wid}, {"Host":"foreign.example"}, 403),
+            ("advance", {"watch_id":wid}, {"Sec-Fetch-Site":"cross-site"}, 403),
+            ("advance", {"watch_id":wid}, {"Content-Type":"text/plain"}, 415),
+            ("advance", {"watch_id":wid,"rpc_url":"https://example.com"}, {}, 400),
+            ("advance", {"watch_id":True}, {}, 400),
+            ("schedule", {"watch_id":wid,"interval_seconds":1}, {}, 400),
+            (f"replay/{wid}?start=0&end=1", None, {}, 400),
+            (f"replay/{wid}?start=1100000&start=1100000&end=1100001", None, {}, 400),
+            ("list?address=anything", None, {}, 400),
+        ]:
+            with self.subTest(path=path, headers=headers):
+                self.assertEqual(self.call(path, body, headers=headers)[0], code)
+        self.assertEqual(self.call("advance", {"watch_id":wid}, method="PUT")[0], 501)
+        withheld = self.ok("advance", {"watch_id":wid})
+        self.assertEqual(withheld["state"], "failed")
+        self.assertEqual(withheld["next_block"], 1100000)
+        self.assertEqual(withheld["coverage"]["observed_blocks"], 0)
+        self.assertEqual(self.ok(f"inbox/{wid}"), [])

@@ -528,8 +528,10 @@ def main():
                     exercise_replay_dashboard(page, expect, base, args.app_root, destination)
                     exercise_atlas_and_matrix(page, expect, base)
                     exercise_atlas_touch(browser, base)
+                    from watch_ui import exercise_watch
+                    exercise_watch(page, expect, base, args.app_root)
                     assert not js_errors, js_errors
-                    print("PASS: loopback workbench, Vault review, replay dashboard filters, row diffs, responsive layouts and verified packet downloads.")
+                    print("PASS: loopback workbench, Vault review, replay dashboard filters, row diffs, watch-to-case workflow, responsive layouts and verified packet downloads.")
                 finally:
                     browser.close()
         finally:

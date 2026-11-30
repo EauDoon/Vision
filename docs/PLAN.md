@@ -1,5 +1,8 @@
 # Vision: evidence-first onchain research
 
+The local watch-to-investigation workflow shipped in 2.0. Its [scope and acceptance ledger](V2.md) covers the implemented milestones and evidence boundaries. The original research and pilot gates follow.
+
+
 Research checked 18 November 2026. Engineering plan, not legal advice or authorization to process taxpayer data.
 
 ## Decision

@@ -213,6 +213,13 @@ class Store:
         return dict(events=rows[:100],truncated=len(rows)>100,labels=labels,identifiers=identifiers,coverage=COVERAGE)
 
     def record_scan(self, result):
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            _, recorded = self.record_scan_in(db, result)
+            return recorded
+
+    def record_scan_in(self, db, result):
+        """Save the scan and witnesses inside the caller's write transaction."""
         address,first,last = result["address"],result["from_block"],result["to_block"]
         if type(result["chain_id"]) is not int or result["chain_id"] != 1:
             raise ValueError("Only Ethereum mainnet observations can be indexed.")
@@ -224,24 +231,21 @@ class Store:
                     "to_block":last,"coverage":result["coverage"],"blocks":blocks,
                     "events":len(events), "events_sha256":event_digest(events), "at":now(),"provider":result.get("provider","unspecified RPC"),
                     "provider_finalized_block":result.get("provider_finalized_block")}
-        with self.db() as db:
-            # The dashboard and CLI can write the same index from separate processes.
-            db.execute("BEGIN IMMEDIATE")
-            validate_blocks(db, blocks, first, last)
-            headers = {b["number"]: b["hash"] for b in blocks}
-            db.executemany("INSERT INTO blocks(height,hash,parent_hash) VALUES(?,?,?) "
-                           "ON CONFLICT(height) DO UPDATE SET parent_hash=excluded.parent_hash",
-                           ((b["number"], b["hash"], b["parent_hash"]) for b in blocks))
-            for e in events:
-                if (e["block_number"] not in headers or headers[e["block_number"]] != e["block_hash"]
-                        or address not in (e["from_address"], e["to_address"])):
-                    raise ValueError("Event does not belong to the recorded account and block window.")
-                self.insert_event(db,"live",e)
-            scan_id=db.execute("INSERT INTO scans(address,from_block,to_block,scan_time,record) VALUES(?,?,?,?,?)",
-                               (address,first,last,recorded["at"],encode(recorded))).lastrowid
-            db.executemany("INSERT INTO scan_events(scan_id,event_id) VALUES(?,?)",
-                           ((scan_id,e["id"]) for e in result["events"]))
-        return recorded
+        validate_blocks(db, blocks, first, last)
+        headers = {b["number"]: b["hash"] for b in blocks}
+        db.executemany("INSERT INTO blocks(height,hash,parent_hash) VALUES(?,?,?) "
+                       "ON CONFLICT(height) DO UPDATE SET parent_hash=excluded.parent_hash",
+                       ((b["number"], b["hash"], b["parent_hash"]) for b in blocks))
+        for e in events:
+            if (e["block_number"] not in headers or headers[e["block_number"]] != e["block_hash"]
+                    or address not in (e["from_address"], e["to_address"])):
+                raise ValueError("Event does not belong to the recorded account and block window.")
+            self.insert_event(db,"live",e)
+        scan_id=db.execute("INSERT INTO scans(address,from_block,to_block,scan_time,record) VALUES(?,?,?,?,?)",
+                           (address,first,last,recorded["at"],encode(recorded))).lastrowid
+        db.executemany("INSERT INTO scan_events(scan_id,event_id) VALUES(?,?)",
+                       ((scan_id,e["id"]) for e in result["events"]))
+        return scan_id, recorded
 
     def scans(self, limit=20):
         with self.db() as db:

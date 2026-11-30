@@ -4,12 +4,13 @@
 
 **An evidence-first workbench for Ethereum.** Search an address or transaction, inspect the transfers behind a label, and export exactly what the local index saw. A separate fictional case shows how verified economic records can be reconciled without guessing who owns a wallet or how much tax they owe.
 
-**v1.4.0 · Python ≥3.10 · SQLite · Single-user research workbench.** The bundled reports run offline with the Python standard library.
+**v2.0.0 · Python ≥3.10 · SQLite · Single-user research workbench.** The bundled reports run offline with the Python standard library.
 
 ## What it is
 
-Vision is a local Python workbench with three parts that stay separate:
+Vision is a local Python workbench for four workflows:
 
+- **Watch investigations.** Save a bounded address watch, schedule or resume collection, replay observed blocks, triage transfer alerts and export an evidence-linked case.
 - **Chain explorer.** Index a bounded range of finalized Ethereum blocks for one address into SQLite, then search and export exactly what was indexed. Six fictional sample records are included.
 - **Replay comparison.** Check whether Vision's importer recovers the same ERC-20-shaped transfers as archived receipts for the Balancer Vault in three pinned mainnet blocks, with a reviewer packet you can verify offline.
 - **Fictional reconciliation case.** A worked FIFO cost-basis example with invented numbers. It blocks the result when evidence is missing.
@@ -27,6 +28,8 @@ python3 app.py
 ```
 
 On Windows, use `py -3 app.py`. The server prints its address and listens on loopback only. Open **http://127.0.0.1:8765**. If that port is taken, pass another one, for example `python3 app.py --port 8766`. `python3 app.py --help` lists the options. The index is created at `./data/vision.sqlite3` unless you pass `--db`.
+
+Choose **Watch investigations** and create a **Fictional sample** watch to try the new workflow. Collect the first window, stop the server and reopen the same database to continue. [Walk through a two-alert investigation, migration and acceptance checks](docs/V2.md).
 
 In a second terminal, export the replay comparison packet and verify it against the pinned archive:
 
