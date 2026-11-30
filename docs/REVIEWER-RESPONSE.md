@@ -44,6 +44,8 @@ The report separates the sender's question, the reviewer's self-declared disposi
 
 Optionally pass `--expect-sha256` with a previously recorded handoff digest and `--expect-response-sha256` with a previously recorded response digest. The latter is available on `check-response`. Checksums are unsigned. An internally valid response can be reauthored by a different person who has the handoff. An independently obtained digest can distinguish a different file, but a name in the file does not authenticate the reviewer.
 
+When two responses arrive for the same handoff, use the [paired review workflow](PAIRED-REVIEW.md) to inspect both field claims and reviewer notes on each question.
+
 ## Reproduce the acceptance check
 
 1. Using the [watch walkthrough](V2.md), collect both fictional windows, attach the incoming alert at block 1100005, and export the case. With the [2.2 handoff command](INCIDENT-HANDOFF.md), make a handoff with two questions pointing to that alert. Ask which window recorded it, then ask why the transfer occurred.

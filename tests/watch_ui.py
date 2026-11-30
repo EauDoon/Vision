@@ -76,6 +76,14 @@ def exercise_watch(page, expect, base, root):
                         "-o", str(response)], check=True)
         subprocess.run([sys.executable, tool, "check-response", str(incident), str(response),
                         "--format", "html", "-o", str(checked_response)], check=True)
+        second_return = Path(temp) / "second-return.json"
+        paired_report = Path(temp) / "paired.html"
+        subprocess.run([sys.executable, tool, "respond", str(incident), "--by", "Second review desk",
+                        "--contradicted", "1", "window", "1100000..1100003", "The earlier window differs.",
+                        "--supported", "2", "amount", "native:125000000000000000", "Only the amount was compared.",
+                        "-o", str(second_return)], check=True)
+        subprocess.run([sys.executable, tool, "compare-responses", str(incident), str(response), str(second_return),
+                        "--format", "html", "-o", str(paired_report)], check=True)
         offline = page.context.browser.new_context(offline=True, java_script_enabled=False)
         try:
             result = offline.new_page()
@@ -101,6 +109,13 @@ def exercise_watch(page, expect, base, root):
             expect(result.locator("body")).to_contain_text("1100004..1100007")
             expect(result.locator("body")).to_contain_text("The case gives no reason for the transfer.")
             expect(result.locator("body")).to_contain_text(attention["event_id"])
+            for width in (1280, 390, 320):
+                result.set_viewport_size({"width": width, "height": 860})
+                assert result.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            result.goto(paired_report.as_uri())
+            for fact in (question, attention["event_id"], "1100000..1100003", "1100004..1100007",
+                         "Only the amount was compared.", "The case gives no reason for the transfer."):
+                expect(result.locator("body")).to_contain_text(fact)
             for width in (1280, 390, 320):
                 result.set_viewport_size({"width": width, "height": 860})
                 assert result.evaluate("document.documentElement.scrollWidth <= innerWidth")
