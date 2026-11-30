@@ -2,6 +2,12 @@
 
 Changes that affect how Vision is used, newest first. Release evidence and limits live in the [verification record](docs/VERIFICATION.md).
 
+## 2.4.0 (30 Nov 2026)
+
+- Compare two distinct returned reviews against the original handoff. See both reviewers' literal claims, exact observations, dispositions and notes in one question-by-question report.
+- The report identifies different expected values, different fields and unresolved answers. It preserves each response checksum and makes no inference about authorship or the meaning of prose.
+- Existing case, handoff and response formats are unchanged. [Workflow, independent oracle and acceptance record](docs/PAIRED-REVIEW.md).
+
 ## 2.3.0 (30 Nov 2026)
 
 - Return a detached reviewer response against an existing incident handoff. Each question has one disposition, including an explicit unresolved reason when the case lacks evidence.
