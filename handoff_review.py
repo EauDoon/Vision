@@ -132,6 +132,9 @@ def render_text(model):
            "Purpose · " + _display(brief["purpose"]), "", "Questions from the preparer"]
     for q in model["questions"]:
         out.append(f'Q{q["number"]} · Alert #{q["alert_id"]} · {_display(q["question"])}')
+    out.extend(("", "Return a response",
+                "Run python3 incident_handoff.py respond --help and use the question numbers above. "
+                "The recipient needs this original handoff to check a returned response."))
     out.extend(("", "Case and watch coverage"))
     out.extend(f"{key} · {_display(value)}" for key,value in _scope_fields(model))
     out.append(_display(model["coverage"]["limits"]))
@@ -189,7 +192,9 @@ def render_html(model):
     for q in model["questions"]:
         n, aid = _h(q["number"]), _h(q["alert_id"])
         out.append(f'<li id="q-{n}">{_h(q["question"])} <a href="#alert-{aid}">Evidence for alert #{aid}</a></li>')
-    out.extend(("</ol></section>", "<section><h2>Case and watch coverage</h2>", _field_list(_scope_fields(model)),
+    out.extend(("</ol><p>To return a response, run <code>python3 incident_handoff.py respond --help</code> "
+                "and use the question numbers above. The recipient needs this original handoff to check it.</p></section>",
+                "<section><h2>Case and watch coverage</h2>", _field_list(_scope_fields(model)),
                 f'<p>{_h(model["coverage"]["limits"])}</p></section>'))
     for title, alerts in _alert_groups(model):
         out.append(f"<section><h2>{title} ({len(alerts)})</h2>")

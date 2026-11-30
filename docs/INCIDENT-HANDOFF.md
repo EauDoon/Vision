@@ -30,6 +30,10 @@ The text and HTML views show the sender's questions, links to their supporting a
 
 Each intake validates the original case packet, byte length, embedded-file digest, canonical case digest, handoff digest and every question's references. If you have already recorded an expected handoff checksum, supply `--expect-sha256 DIGEST` to `inspect` or `extract-source`. A mismatch stops the command before output. The checksums are unsigned. A person who replaces both the source and brief can produce a different internally consistent package. A preparer label does not authenticate that person's identity.
 
+## Return the review
+
+With Vision 2.3, the recipient can return a detached response tied to each numbered question in this handoff. [Review dispositions, evidence checks and worked example](REVIEWER-RESPONSE.md).
+
 ## Recover the original file
 
 ```sh

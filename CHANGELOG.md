@@ -2,6 +2,12 @@
 
 Changes that affect how Vision is used, newest first. Release evidence and limits live in the [verification record](docs/VERIFICATION.md).
 
+## 2.3.0 (30 Nov 2026)
+
+- Return a detached reviewer response against an existing incident handoff. Each question has one disposition, including an explicit unresolved reason when the case lacks evidence.
+- Check a submitted field claim against its linked event and window. Text, JSON and offline HTML show the original question, self-reported reviewer note, claimed value, observed value and exact result.
+- Existing handoffs and case exports keep their formats. The [acceptance example](docs/REVIEWER-RESPONSE.md) includes an independent source check, false support claim, unresolved motive and a different handoff with colliding local IDs. No database migration is required.
+
 ## 2.2.0 (30 Nov 2026)
 
 - Prepare a read-only incident handoff containing an existing case export and up to 12 questions tied to specific alert evidence.
