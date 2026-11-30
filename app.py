@@ -11,11 +11,14 @@ from urllib.parse import parse_qs, urlsplit
 from chain import ChainError, crawl, normalize_address
 import dossier
 import replay_compare
+import watch_http
+from watch_collection import Collection
+from watch_cases import Casework
 from reconcile import demo_case, reconcile
 from store import DEMO_ADDRESS, Store, digest, encode
 from transfer_review import build_packet
 
-VERSION = "1.4.0"
+VERSION = "2.0.0"
 STATIC = Path(__file__).resolve().parent / "static"
 FILES = {"/":("index.html","text/html; charset=utf-8"),"/index.html":("index.html","text/html; charset=utf-8"),
          "/static/app.js":("app.js","text/javascript; charset=utf-8"),"/static/style.css":("style.css","text/css; charset=utf-8")}
@@ -31,6 +34,11 @@ for route, asset, mime in (
     ("/replay/style.css", "replay/style.css", "text/css; charset=utf-8"),
 ):
     FILES[route] = (asset, mime)
+FILES.update({
+    "/watch/": ("watch.html", "text/html; charset=utf-8"),
+    "/static/watch.js": ("watch.js", "text/javascript; charset=utf-8"),
+    "/static/watch.css": ("watch.css", "text/css; charset=utf-8"),
+})
 BOUNDARY = "Local research workbench. Public-chain observations and simulated case evidence are separate."
 
 
@@ -45,8 +53,31 @@ class VisionServer(ThreadingHTTPServer):
     def __init__(self, port, store, rpc_url=None, crawler=crawl, *, replay_capture=None):
         self.store, self.rpc_url, self.crawler = store, rpc_url, crawler
         self.crawl_lock = threading.Lock()
+        self.collection = Collection(store, rpc_url=rpc_url, crawler=crawler)
+        self.collection.crawl_lock = self.crawl_lock
+        self.investigations = Casework(store, self.collection)
+        self.collection.after_window = self.investigations.evaluate_in
+        self.stop_scheduler = threading.Event()
         self.replay_packet = replay_compare.packet_bytes(replay_capture)
         super().__init__(("127.0.0.1",port), Handler)
+
+    def run_schedules(self):
+        while not self.stop_scheduler.wait(2):
+            try:
+                self.collection.tick()
+            except sqlite3.OperationalError:
+                # Another local writer can hold the database. Retry on the next tick.
+                continue
+
+    def serve_forever(self, poll_interval=0.5):
+        self.stop_scheduler.clear()
+        worker = threading.Thread(target=self.run_schedules, name="Vision schedules", daemon=True)
+        worker.start()
+        try:
+            super().serve_forever(poll_interval)
+        finally:
+            self.stop_scheduler.set()
+            worker.join()
 
     def case(self):
         data = demo_case()
@@ -57,7 +88,7 @@ class VisionServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Vision/1"
+    server_version = "Vision/2"
     sys_version = ""
 
     def setup(self):
@@ -129,6 +160,8 @@ class Handler(BaseHTTPRequestHandler):
             if url.query:
                 raise Problem(400, "This comparison uses the bundled replay observations and accepts no parameters.")
             return self.send_data(200, self.server.replay_packet, "application/json; charset=utf-8")
+        if path.startswith("/api/watch/"):
+            return watch_http.handle(self, path, url.query, write)
         db=self.server.store
         if not write and path in {"/dossier", "/dossier.json", "/dossier.csv"}:
             scope = dossier.parse_scope(parse_qs(url.query, keep_blank_values=True, max_num_fields=4))

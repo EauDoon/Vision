@@ -2,7 +2,14 @@
 
 Changes that affect how Vision is used, newest first. Release evidence and limits live in the [verification record](docs/VERIFICATION.md).
 
-## Unreleased
+## 2.0.0 (30 Nov 2026)
+
+- Save, rename, archive and restore bounded address watches. Collect or schedule read-only windows with durable cursors, block witnesses and explicit observed, empty and unobserved ranges.
+- Seek and replay saved blocks offline. Use exact-unit rules to create deduplicated alerts, triage the inbox, and attach observations from one watch to a case.
+- Keep case notes and decision history through closure, reopening and server restarts. Download and independently verify the evidence packet with `watch_cases.py --verify`.
+- Existing databases gain the new tables when opened. See the [workflow, migration and acceptance ledger](docs/V2.md).
+
+### Earlier work included in 2.0.0
 
 - Fixed: `python3 app.py --db PATH` now stops with `Cannot start Vision: ...` and exit status 1 when the path is a directory or is not an SQLite database. It used to end in a Python traceback.
 - Changed: `python3 app.py --help` describes `--port` and `--db`.

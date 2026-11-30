@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Watch investigations · Vision</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/watch.css">
+  <script defer src="/static/watch.js"></script>
+</head>
+<body>
+<a class="skip" href="#workspace">Skip to workspace</a>
+<aside class="sidebar">
+  <a class="brand" href="/" aria-label="Vision home"><span class="brand-mark" aria-hidden="true">V</span>vision</a>
+  <nav aria-label="Workspace"><a class="nav-item" href="/">Chain explorer</a><a class="nav-item active" href="/watch/" aria-current="page">Watch investigations</a><a class="nav-item" href="/dossier">Address flow dossier</a><a class="nav-item" href="/replay/">Replay dashboard</a></nav>
+  <div class="sidebar-bottom">Local SQLite workspace<p>Read-only Ethereum research</p></div>
+</aside>
+<main id="workspace" tabindex="-1">
+  <div class="content watch">
+    <header><h1>Watch investigations</h1><p class="lede">Collect a bounded block range, review transfer alerts, and keep the evidence behind each investigation.</p></header>
+    <p id="message" role="status" aria-live="polite"></p>
+    <noscript>Enable JavaScript to use the local watch workspace.</noscript>
+    <section class="panel" aria-labelledby="list-title">
+      <div class="section-head"><h2 id="list-title">Watchlist</h2><button id="refresh" type="button">Refresh workspace</button></div>
+      <label for="watches">Saved watch</label><select id="watches"><option value="">Choose a watch</option></select>
+      <details id="new-watch"><summary>Create a watch</summary>
+        <form id="watch-form" class="fields">
+          <label>Watch name<input id="watch-name" required maxlength="80" placeholder="e.g. Treasury receipts"></label>
+          <label>Source<select id="watch-source"><option value="synthetic">Fictional sample</option><option value="rpc">Finalized Ethereum RPC</option></select></label>
+          <label class="wide">Watched address<input id="watch-address" required pattern="0x[0-9a-fA-F]{40}" autocomplete="off"></label>
+          <label>First block<input id="watch-start" type="number" min="0" step="1" required></label>
+          <label>Last block (inclusive)<input id="watch-end" type="number" min="0" step="1" required></label>
+          <p id="source-help" class="wide"></p>
+          <button class="primary" type="submit">Save watch</button>
+        </form>
+      </details>
+    </section>
+    <div id="selected" hidden>
+      <section class="panel"><div class="section-head"><h2 id="watch-heading">Collection</h2><span id="watch-state" class="pill"></span></div>
+        <p id="scope" class="mono"></p>
+        <details><summary>Manage watch</summary><form id="rename-form" class="row"><label>Watch name<input id="rename" required maxlength="80"></label><button type="submit">Rename watch</button></form><button id="archive" type="button">Archive watch</button></details><p id="failure" class="error"></p>
+        <dl class="metrics"><div><dt>Blocks observed</dt><dd id="progress"></dd></div><div><dt>Observed events</dt><dd id="count"></dd></div><div><dt>Next block</dt><dd id="next"></dd></div></dl>
+        <div class="actions"><button id="advance" type="button" class="primary">Collect next window</button></div>
+        <form id="schedule-form" class="row"><label>Local schedule<select id="cadence"><option value="0">Paused</option><option value="60">Every minute</option><option value="300">Every 5 minutes</option><option value="3600">Hourly</option><option value="86400">Daily</option></select></label><button type="submit">Save schedule</button></form>
+        <p id="due"></p><h3>Block coverage</h3><dl id="coverage" class="ranges"></dl>
+      </section>
+      <section class="panel"><h2>Seek and replay</h2><p>Read a slice of this watch from SQLite. Unobserved blocks have no transfer count.</p>
+        <form id="replay-form" class="row"><label>From block<input id="seek-start" type="number" min="0" step="1" required></label><label>Through block<input id="seek-end" type="number" min="0" step="1" required></label><button type="submit">Replay saved blocks</button></form>
+        <div id="replay-output" aria-live="polite"></div>
+      </section>
+      <section class="panel"><h2>Alert rules</h2>
+        <p>Amounts use the token’s smallest unit. Choose a single asset per rule. New windows are evaluated on collection.</p>
+        <form id="rule-form" class="fields">
+          <label>Rule name<input id="rule-name" maxlength="80" required placeholder="Large incoming ETH"></label>
+          <label>Transfer direction<select id="direction"><option value="in">Incoming</option><option value="out">Outgoing</option><option value="self">Self-transfer</option><option value="any">Any direction</option></select></label>
+          <label>Asset<input id="asset" value="native" required placeholder="native or 0x token contract"></label>
+          <label>Minimum raw amount<input id="min-raw" inputmode="numeric" value="1" pattern="[0-9]+" required></label>
+          <button type="submit">Save rule</button>
+        </form>
+        <ul id="rules" class="records"></ul><button id="evaluate" type="button">Evaluate saved observations</button>
+      </section>
+      <section class="panel"><div class="section-head"><h2>Alert inbox</h2><label>Status<select id="inbox-filter"><option value="">All alerts</option><option value="new">New</option><option value="reviewed">Reviewed</option><option value="dismissed">Dismissed</option></select></label></div>
+        <ul id="alerts" class="records"></ul><button id="more-alerts" type="button" hidden>Load older alerts</button>
+      </section>
+      <section class="panel"><h2>Investigations</h2><ul id="cases" class="records"></ul><button id="more-cases" type="button" hidden>Load older investigations</button>
+        <article id="case-detail" hidden><div class="section-head"><h3 id="case-heading"></h3><a id="packet" download>Download case packet</a></div><p id="case-meta"></p>
+        <ul id="evidence" class="records"></ul>
+        <form id="note-form" class="row"><label>Case note<textarea id="case-note" required maxlength="500" rows="2"></textarea></label><button type="submit">Add note</button></form>
+        <h3>Case history</h3><ol id="history"></ol>
+        <button id="case-state" type="button"></button></article>
+      </section>
+    </div>
+  </div>
+</main>
+</body></html>
