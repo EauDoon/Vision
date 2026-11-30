@@ -531,7 +531,7 @@ def main():
                     from watch_ui import exercise_watch
                     exercise_watch(page, expect, base, args.app_root)
                     assert not js_errors, js_errors
-                    print("PASS: loopback workbench, Vault review, replay dashboard filters, row diffs, watch-to-case workflow, offline incident intake, checked reviewer response, responsive layouts and verified packet downloads.")
+                    print("PASS: loopback workbench, Vault review, replay dashboard filters, row diffs, watch-to-case workflow, offline incident intake, checked individual and paired reviewer responses, responsive layouts and verified packet downloads.")
                 finally:
                     browser.close()
         finally:

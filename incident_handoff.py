@@ -11,6 +11,8 @@ from handoff_packet import build, read_checked, read_source
 import handoff_review
 from reviewer_response import build_response, check_response, read_response
 import reviewer_response_report
+from paired_review import compare_returns
+import paired_review_report
 
 
 def write_new(destination, data):
@@ -69,11 +71,17 @@ def command_line():
     check.add_argument("handoff", metavar="HANDOFF.json")
     check.add_argument("response", metavar="RESPONSE.json")
     check.add_argument("--expect-response-sha256", metavar="DIGEST", help="Require a previously recorded response checksum")
-    for report in (intake, check):
+    pair = commands.add_parser("compare-responses", help="Compare two distinct returns to the same verified handoff")
+    pair.add_argument("handoff", metavar="HANDOFF.json")
+    pair.add_argument("left", metavar="LEFT.json")
+    pair.add_argument("right", metavar="RIGHT.json")
+    pair.add_argument("--expect-left-sha256", metavar="DIGEST", help="Require the previously recorded left checksum")
+    pair.add_argument("--expect-right-sha256", metavar="DIGEST", help="Require the previously recorded right checksum")
+    for report in (intake, check, pair):
         report.add_argument("--format", choices=("text","json","html"), default="text",
                             help="Plain text, structured JSON, or self-contained printable HTML")
         report.add_argument("--output", "-o", type=Path, help="Write a new report file instead of stdout")
-    for reader in (intake, extract, respond, check):
+    for reader in (intake, extract, respond, check, pair):
         reader.add_argument("--expect-sha256", metavar="DIGEST",
                             help="Also require this previously recorded handoff checksum")
     return parser
@@ -115,6 +123,15 @@ def responses(args):
     return rows
 
 
+def paired_input(path, expected, side):
+    try:
+        response = read_response(path)
+        require_digest(expected, response["sha256"], side + " response")
+    except (OSError, ValueError, RecursionError) as error:
+        raise ValueError(f"{side.capitalize()} response is unavailable, invalid or differs from its expected digest.") from error
+    return response
+
+
 def main(argv=None):
     parser = command_line()
     args = parser.parse_args(argv)
@@ -133,6 +150,11 @@ def main(argv=None):
             response = build_response(checked, args.reviewer, responses(args))
             write_new(args.output, packet_bytes(response))
             print("Prepared reviewer response", response["sha256"])
+            return 0
+        if args.command == "compare-responses":
+            left = paired_input(args.left, args.expect_left_sha256, "left")
+            right = paired_input(args.right, args.expect_right_sha256, "right")
+            write_report(args, compare_returns(checked, left, right), paired_review_report)
             return 0
         if args.command == "check-response":
             response = read_response(args.response)
