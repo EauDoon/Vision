@@ -2,6 +2,12 @@
 
 Changes that affect how Vision is used, newest first. Release evidence and limits live in the [verification record](docs/VERIFICATION.md).
 
+## 2.1.0 (30 Nov 2026)
+
+- Compare two exported case packets offline. Text, JSON and self-contained HTML reports show coverage, evidence and review-history changes in the supplied order. The reader distinguishes compatible extensions, reversals, conflicting records, different scopes and changes whose order cannot be established.
+- Fixed case verification for synthetic parent-block hashes and source-specific coverage claims. The stricter reader also checks measurement types, rule and event consistency, and local history links. Genuine 2.0 exports keep their original checksums.
+- [Run a comparison and interpret the result](docs/CASE-COMPARISON.md). No database migration is necessary.
+
 ## 2.0.0 (30 Nov 2026)
 
 - Save, rename, archive and restore bounded address watches. Collect or schedule read-only windows with durable cursors, block witnesses and explicit observed, empty and unobserved ranges.
