@@ -251,6 +251,10 @@ async function showCase() {
   $("case-meta").textContent = detail.status + " · " + detail.alerts.length + " linked alert(s) · " +
     detail.history.length + " of " + detail.history_total + " history entries shown";
   $("packet").href = "/api/watch/export/" + caseId;
+  const firstAlert = detail.alerts[0].id;
+  $("handoff-example").textContent = "python3 incident_handoff.py prepare vision-investigation-" + caseId +
+    '.json --title "Case review" --by "Desk name" --purpose "Reason for review" --question ' +
+    firstAlert + ' "Question for this alert" --output handoff.json';
   $("history").replaceChildren(...detail.history.map(entry =>
     el("li", entry.at + " · " + entry.action + (entry.text ? " · " + entry.text : "") + (entry.alert_id ? " · alert #" + entry.alert_id : ""))));
   $("evidence").replaceChildren(...detail.alerts.map(alert => {
