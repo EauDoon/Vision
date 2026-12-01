@@ -71,7 +71,7 @@ def _verify_chain(members, expected):
     checksum = report["source"]["resolution_sha256"]
     if expected is not None and checksum != expected:
         raise ValueError("Verified resolution differs from the expected resolution SHA-256.")
-    return checksum
+    return checksum, rebuilt, final
 
 
 def _manifest(members, checksum):
@@ -87,7 +87,8 @@ def pack(paths, expected_resolution=None):
     if not hasattr(paths, "keys") or set(paths.keys()) != set(ROLE_NAMES):
         raise ValueError("Supply exactly the six named resolution archive roles.")
     members = {name: _bounded_read(paths[name], LIMITS[name], name) for name in ROLE_NAMES}
-    manifest = _manifest(members, _verify_chain(members, pin))
+    checksum, _, _ = _verify_chain(members, pin)
+    manifest = _manifest(members, checksum)
     members[MANIFEST] = (encode(manifest) + "\n").encode("utf-8")
     output = BytesIO()
     with ZipFile(output, "w", compression=ZIP_STORED, allowZip64=False) as archive:
@@ -141,8 +142,8 @@ def _members(raw):
     return {name: bytes(member) for name, member in members.items()}
 
 
-def unpack(archive_bytes, expected_resolution=None):
-    """Verify ZIP structure, raw lengths and SHA-256s, then replay the original offline resolution checks."""
+def unpack_verified(archive_bytes, expected_resolution=None):
+    """Recover exact members, manifest, and the independently verified reconciliation and final resolution."""
     pin = _check_pin(expected_resolution)
     members = _members(archive_bytes)
     manifest = _json(members.pop(MANIFEST), MANIFEST, 64)
@@ -153,6 +154,13 @@ def unpack(archive_bytes, expected_resolution=None):
     # Compare JSON serializations to distinguish integer sizes from JSON booleans or floats.
     if encode(manifest) != encode(expected_manifest):
         raise ValueError("Manifest does not match the six named files and their exact raw bytes.")
-    if _verify_chain(members, pin) != claimed:
+    checksum, rebuilt, final = _verify_chain(members, pin)
+    if checksum != claimed:
         raise ValueError("Manifest resolution SHA-256 disagrees with the verified final record.")
+    return members, manifest, rebuilt, final
+
+
+def unpack(archive_bytes, expected_resolution=None):
+    """Verify ZIP structure, raw lengths and SHA-256s, then replay the original offline resolution checks."""
+    members, manifest, _, _ = unpack_verified(archive_bytes, expected_resolution)
     return members, manifest

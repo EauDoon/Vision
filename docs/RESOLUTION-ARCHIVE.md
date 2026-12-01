@@ -59,3 +59,5 @@ A sender packed six genuine fixture files totaling 18,552 bytes. A recipient beg
 | Canonical final sender record | `07f73f71bd18817f3686aef2b345ef9514a9a1e07ac5dc965e7ed600826bccc5` |
 
 The original case was open. Q1 carried a previously retained finding, Q2 had an accepted field comparison and remained open, Q3 remained open, and the sender had explicitly kept Q4 open. Restoring the archive preserved those decisions. A separate test packed an indented CRLF return, recovered the exact bytes, and reproduced that archive too.
+
+To revise a sender judgment after archiving, [record and verify an amendment](RESOLUTION-AMENDMENTS.md).
