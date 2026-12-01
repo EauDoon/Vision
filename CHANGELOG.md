@@ -2,6 +2,11 @@
 
 Changes that affect how Vision is used, newest first. Release evidence and limits live in the [verification record](docs/VERIFICATION.md).
 
+## 2.7.0 (1 Dec 2026)
+
+- Record how the sender uses each returned field comparison and whether review of the original question stays open. Unanswered follow-ups retain an explicit open disposition.
+- Verify the detached sender record against the original review files and recover the open-question list. [Workflow and compatibility evidence](docs/FOLLOWUP-RESOLUTION.md).
+
 ## 2.6.0 (1 Dec 2026)
 
 - Reconcile a returned follow-up with the sender's original questions and decisions. See which field checks need sender judgment and which questions reviewers left unresolved.
