@@ -17,6 +17,8 @@ import decision_record
 import decision_report
 import followup_reconciliation
 import reconciliation_report
+import followup_resolution
+import resolution_report
 
 
 def write_new(destination, data):
@@ -80,7 +82,9 @@ def command_line():
     decision_check = commands.add_parser("check-decision", help="Recheck the sender's decisions against the original returns")
     issue = commands.add_parser("issue-followup", help="Make a reviewer handoff from the requested follow-up questions")
     reconcile = commands.add_parser("reconcile-followup", help="Trace a follow-up response to the original sender questions")
-    for command in (pair, decide, decision_check, issue, reconcile):
+    resolve = commands.add_parser("resolve-followup", help="Record final sender dispositions by original question number")
+    final_check = commands.add_parser("check-resolution", help="Verify final sender dispositions and show open questions")
+    for command in (pair, decide, decision_check, issue, reconcile, resolve, final_check):
         command.add_argument("handoff", metavar="HANDOFF.json")
         command.add_argument("left", metavar="LEFT.json")
         command.add_argument("right", metavar="RIGHT.json")
@@ -93,23 +97,33 @@ def command_line():
                         help="Leave this question unresolved and explain why")
     decide.add_argument("--follow-up", nargs=3, action="append", default=[], metavar=("NUMBER", "REASON", "NEW_QUESTION"),
                         help="Request further review of the same alert with a specific question")
-    for command in (decision_check, issue, reconcile):
+    for command in (decision_check, issue, reconcile, resolve, final_check):
         command.add_argument("decision", metavar="DECISIONS.json")
         command.add_argument("--expect-decision-sha256", metavar="DIGEST", help="Require a previously recorded decision checksum")
-    reconcile.add_argument("returned", metavar="RETURN.json", help="Response to the issued follow-up")
-    reconcile.add_argument("--issued", metavar="ISSUED.json", help="Also verify a saved copy of the outgoing follow-up")
-    reconcile.add_argument("--expect-issued-sha256", metavar="DIGEST", help="Require the original follow-up handoff checksum")
-    reconcile.add_argument("--expect-return-sha256", metavar="DIGEST", help="Require the returned response checksum")
-    for command in (decide, issue):
-        command.add_argument("--output", "-o", type=Path, required=True, help="New file for the decision record or follow-up handoff")
-    for command in (decision_check, reconcile):
+    for command in (reconcile, resolve, final_check):
+        command.add_argument("returned", metavar="RETURN.json", help="Response to the issued follow-up")
+        command.add_argument("--issued", metavar="ISSUED.json", help="Also verify a saved copy of the outgoing follow-up")
+        command.add_argument("--expect-issued-sha256", metavar="DIGEST", help="Require the issued handoff checksum")
+        command.add_argument("--expect-return-sha256", metavar="DIGEST", help="Require the returned response checksum")
+    resolve.add_argument("--by", dest="author", required=True, help="Self-declared sender recording the dispositions")
+    resolve.add_argument("--accept", nargs=3, action="append", default=[], metavar=("ORIGINAL_N", "STATE", "REASON"),
+                         help="Accept the field comparison and mark the original review open or complete")
+    resolve.add_argument("--decline", nargs=2, action="append", default=[], metavar=("ORIGINAL_N", "REASON"),
+                         help="Decline to use the returned comparison and keep the original question open")
+    resolve.add_argument("--keep-open", nargs=2, action="append", default=[], metavar=("ORIGINAL_N", "REASON"),
+                         help="Keep a question open after the reviewer returned an unresolved answer")
+    final_check.add_argument("resolution", metavar="FINAL.json", help="Sender's detached final disposition")
+    final_check.add_argument("--expect-resolution-sha256", metavar="DIGEST", help="Require the recorded final checksum")
+    for command in (decide, issue, resolve):
+        command.add_argument("--output", "-o", type=Path, required=True, help="New destination for the generated file")
+    for command in (decision_check, reconcile, final_check):
         command.add_argument("--format", choices=("text", "json"), default="text")
         command.add_argument("--output", "-o", type=Path, help="Write to a new report file instead of stdout")
     for report in (intake, check, pair):
         report.add_argument("--format", choices=("text","json","html"), default="text",
                             help="Plain text, structured JSON, or self-contained printable HTML")
         report.add_argument("--output", "-o", type=Path, help="Write a new report file instead of stdout")
-    for reader in (intake, extract, respond, check, pair, decide, decision_check, issue, reconcile):
+    for reader in (intake, extract, respond, check, pair, decide, decision_check, issue, reconcile, resolve, final_check):
         reader.add_argument("--expect-sha256", metavar="DIGEST",
                             help="Also require this previously recorded handoff checksum")
     return parser
@@ -171,6 +185,32 @@ def sender_actions(args):
     return entries
 
 
+def final_actions(args):
+    actions = [dict(number=positive_id(number), action="accept", state=state, reason=reason)
+               for number, state, reason in args.accept]
+    for action, choices in (("decline", args.decline), ("keep-open", args.keep_open)):
+        for number, reason in choices:
+            actions.append(dict(number=positive_id(number), action=action, reason=reason))
+    return actions
+
+
+def followup_command(args, checked, left, right, decision):
+    returned = paired_input(args.returned, args.expect_return_sha256, "follow-up return")
+    issued = read_checked(args.issued) if args.issued is not None else None
+    model = followup_reconciliation.reconcile(checked, left, right, decision, returned, issued)
+    require_digest(args.expect_issued_sha256, model["source"]["issued_handoff_sha256"], "issued handoff")
+    if args.command == "reconcile-followup":
+        write_report(args, model, reconciliation_report)
+    elif args.command == "resolve-followup":
+        final = followup_resolution.build_resolution(model, args.author, final_actions(args))
+        write_new(args.output, packet_bytes(final))
+        print("Recorded sender dispositions", final["sha256"])
+    else:
+        final = followup_resolution.read_resolution(args.resolution)
+        require_digest(args.expect_resolution_sha256, final["sha256"], "sender resolution")
+        write_report(args, followup_resolution.verify_resolution(model, final), resolution_report)
+
+
 def paired_command(args, checked):
     left = paired_input(args.left, args.expect_left_sha256, "left")
     right = paired_input(args.right, args.expect_right_sha256, "right")
@@ -186,12 +226,8 @@ def paired_command(args, checked):
         if args.command == "check-decision":
             model = decision_record.verify_decision(checked, left, right, record)
             write_report(args, model, decision_report)
-        elif args.command == "reconcile-followup":
-            returned = paired_input(args.returned, args.expect_return_sha256, "follow-up return")
-            issued = read_checked(args.issued) if args.issued is not None else None
-            model = followup_reconciliation.reconcile(checked, left, right, record, returned, issued)
-            require_digest(args.expect_issued_sha256, model["source"]["issued_handoff_sha256"], "issued handoff")
-            write_report(args, model, reconciliation_report)
+        elif args.command in ("reconcile-followup", "resolve-followup", "check-resolution"):
+            followup_command(args, checked, left, right, record)
         else:
             handoff = decision_record.build_followup(checked, left, right, record)
             write_new(args.output, packet_bytes(handoff))
@@ -217,7 +253,8 @@ def main(argv=None):
             write_new(args.output, packet_bytes(response))
             print("Prepared reviewer response", response["sha256"])
             return 0
-        if args.command in ("compare-responses", "adjudicate", "check-decision", "issue-followup", "reconcile-followup"):
+        if args.command in ("compare-responses", "adjudicate", "check-decision", "issue-followup",
+                            "reconcile-followup", "resolve-followup", "check-resolution"):
             paired_command(args, checked)
             return 0
         if args.command == "check-response":
