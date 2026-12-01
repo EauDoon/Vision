@@ -18,7 +18,7 @@ from reconcile import demo_case, reconcile
 from store import DEMO_ADDRESS, Store, digest, encode
 from transfer_review import build_packet
 
-VERSION = "2.7.0"
+VERSION = "2.8.0"
 STATIC = Path(__file__).resolve().parent / "static"
 FILES = {"/":("index.html","text/html; charset=utf-8"),"/index.html":("index.html","text/html; charset=utf-8"),
          "/static/app.js":("app.js","text/javascript; charset=utf-8"),"/static/style.css":("style.css","text/css; charset=utf-8")}
