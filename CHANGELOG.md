@@ -2,6 +2,11 @@
 
 Changes that affect how Vision is used, newest first. Release evidence and limits live in the [verification record](docs/VERIFICATION.md).
 
+## 2.8.0 (1 Dec 2026)
+
+- Pack a verified final review and its five supporting inputs into one offline exchange archive. A receiving operator can restore all six original files together and recheck the final disposition in Vision 2.7.
+- The archive records the raw byte count and SHA-256 of each input. The receiver can pin the archive file and the canonical sender resolution. [Recovery workflow](docs/RESOLUTION-ARCHIVE.md).
+
 ## 2.7.0 (1 Dec 2026)
 
 - Record how the sender uses each returned field comparison and whether review of the original question stays open. Unanswered follow-ups retain an explicit open disposition.
