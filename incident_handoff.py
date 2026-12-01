@@ -13,6 +13,8 @@ from reviewer_response import build_response, check_response, read_response
 import reviewer_response_report
 from paired_review import compare_returns
 import paired_review_report
+import decision_record
+import decision_report
 
 
 def write_new(destination, data):
@@ -72,16 +74,34 @@ def command_line():
     check.add_argument("response", metavar="RESPONSE.json")
     check.add_argument("--expect-response-sha256", metavar="DIGEST", help="Require a previously recorded response checksum")
     pair = commands.add_parser("compare-responses", help="Compare two distinct returns to the same verified handoff")
-    pair.add_argument("handoff", metavar="HANDOFF.json")
-    pair.add_argument("left", metavar="LEFT.json")
-    pair.add_argument("right", metavar="RIGHT.json")
-    pair.add_argument("--expect-left-sha256", metavar="DIGEST", help="Require the previously recorded left checksum")
-    pair.add_argument("--expect-right-sha256", metavar="DIGEST", help="Require the previously recorded right checksum")
+    decide = commands.add_parser("adjudicate", help="Record one sender decision per original question")
+    decision_check = commands.add_parser("check-decision", help="Recheck the sender's decisions against the original returns")
+    issue = commands.add_parser("issue-followup", help="Make a reviewer handoff from the requested follow-up questions")
+    for command in (pair, decide, decision_check, issue):
+        command.add_argument("handoff", metavar="HANDOFF.json")
+        command.add_argument("left", metavar="LEFT.json")
+        command.add_argument("right", metavar="RIGHT.json")
+        command.add_argument("--expect-left-sha256", metavar="DIGEST", help="Require the previously recorded left checksum")
+        command.add_argument("--expect-right-sha256", metavar="DIGEST", help="Require the previously recorded right checksum")
+    decide.add_argument("--by", dest="author", required=True, help="Self-declared sender or team")
+    decide.add_argument("--adopt", nargs=3, action="append", default=[], metavar=("NUMBER", "SIDE", "REASON"),
+                        help="Adopt the left or right field comparison and explain its use")
+    decide.add_argument("--unresolved", nargs=2, action="append", default=[], metavar=("NUMBER", "REASON"),
+                        help="Leave this question unresolved and explain why")
+    decide.add_argument("--follow-up", nargs=3, action="append", default=[], metavar=("NUMBER", "REASON", "NEW_QUESTION"),
+                        help="Request further review of the same alert with a specific question")
+    for command in (decision_check, issue):
+        command.add_argument("decision", metavar="DECISIONS.json")
+        command.add_argument("--expect-decision-sha256", metavar="DIGEST", help="Require a previously recorded decision checksum")
+    for command in (decide, issue):
+        command.add_argument("--output", "-o", type=Path, required=True, help="New file for the decision record or follow-up handoff")
+    decision_check.add_argument("--format", choices=("text", "json"), default="text")
+    decision_check.add_argument("--output", "-o", type=Path, help="Write to a new report file instead of stdout")
     for report in (intake, check, pair):
         report.add_argument("--format", choices=("text","json","html"), default="text",
                             help="Plain text, structured JSON, or self-contained printable HTML")
         report.add_argument("--output", "-o", type=Path, help="Write a new report file instead of stdout")
-    for reader in (intake, extract, respond, check, pair):
+    for reader in (intake, extract, respond, check, pair, decide, decision_check, issue):
         reader.add_argument("--expect-sha256", metavar="DIGEST",
                             help="Also require this previously recorded handoff checksum")
     return parser
@@ -132,6 +152,38 @@ def paired_input(path, expected, side):
     return response
 
 
+def sender_actions(args):
+    entries = []
+    for number, side, reason in args.adopt:
+        entries.append(dict(number=positive_id(number), action="adopt", side=side, reason=reason))
+    for number, reason in args.unresolved:
+        entries.append(dict(number=positive_id(number), action="unresolved", reason=reason))
+    for number, reason, question in args.follow_up:
+        entries.append(dict(number=positive_id(number), action="follow-up", reason=reason, question=question))
+    return entries
+
+
+def paired_command(args, checked):
+    left = paired_input(args.left, args.expect_left_sha256, "left")
+    right = paired_input(args.right, args.expect_right_sha256, "right")
+    if args.command == "compare-responses":
+        write_report(args, compare_returns(checked, left, right), paired_review_report)
+    elif args.command == "adjudicate":
+        record = decision_record.build_decision(checked, left, right, args.author, sender_actions(args))
+        write_new(args.output, packet_bytes(record))
+        print("Recorded sender decisions", record["sha256"])
+    else:
+        record = decision_record.read_decision(args.decision)
+        require_digest(args.expect_decision_sha256, record["sha256"], "decision record")
+        if args.command == "check-decision":
+            model = decision_record.verify_decision(checked, left, right, record)
+            write_report(args, model, decision_report)
+        else:
+            handoff = decision_record.build_followup(checked, left, right, record)
+            write_new(args.output, packet_bytes(handoff))
+            print("Issued follow-up handoff", handoff["sha256"])
+
+
 def main(argv=None):
     parser = command_line()
     args = parser.parse_args(argv)
@@ -151,10 +203,8 @@ def main(argv=None):
             write_new(args.output, packet_bytes(response))
             print("Prepared reviewer response", response["sha256"])
             return 0
-        if args.command == "compare-responses":
-            left = paired_input(args.left, args.expect_left_sha256, "left")
-            right = paired_input(args.right, args.expect_right_sha256, "right")
-            write_report(args, compare_returns(checked, left, right), paired_review_report)
+        if args.command in ("compare-responses", "adjudicate", "check-decision", "issue-followup"):
+            paired_command(args, checked)
             return 0
         if args.command == "check-response":
             response = read_response(args.response)
