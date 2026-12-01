@@ -50,3 +50,5 @@ A second acceptance used two responses created by 2.3 with the same reviewer lab
 5. Run `python3 -m unittest discover -s tests -p 'test_compare_returns_cli.py' -v` for the separate-process oracle and disconfirming cases, including a rehashed false claim and a wrong expected digest.
 
 The output schema is `vision/paired-review@1`. No input conversion or database migration is needed.
+
+After reading the comparison, the sender can [record justified decisions and prepare a follow-up handoff](SENDER-DECISIONS.md).
