@@ -76,3 +76,5 @@ A compatibility run used the same original handoff and a separately authored dec
 | [v2.4 source](https://github.com/EauDoon/Vision/commit/a8f105678b6d57be67cec61638d3d977ff158383) | `check-response` | Verified that same returned response. |
 
 A separate three-question run adopted Q1, reissued Q2 as follow-up Q1, and left Q3 unresolved. Its v2.4 recipient recovered all 6,705 source bytes. Swapping the ordered return files, supplying an incorrect pin, adopting an unresolved response, and omitting a question each failed before producing output.
+
+When the follow-up reviewer returns a response, [reconcile it with the original decisions](FOLLOWUP-RECONCILIATION.md).
