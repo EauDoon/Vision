@@ -21,6 +21,8 @@ import reconciliation_report
 import followup_resolution
 import resolution_report
 import resolution_archive
+import resolution_amendments
+import amendment_report
 
 
 def write_new(destination, data):
@@ -123,6 +125,18 @@ def command_line():
     reconcile = commands.add_parser("reconcile-followup", help="Trace a follow-up response to the original sender questions")
     resolve = commands.add_parser("resolve-followup", help="Record final sender dispositions by original question number")
     final_check = commands.add_parser("check-resolution", help="Verify final sender dispositions and show open questions")
+    amend = commands.add_parser("amend-resolution", help="Record a correction against an exact sender disposition or history head")
+    amend_check = commands.add_parser("check-amendments", help="Verify the correction history and show the effective judgments")
+    amend_export = commands.add_parser("export-amended", help="Export the verified corrected final for an existing Vision reader")
+    for command in (amend, amend_check, amend_export):
+        command.add_argument("archive", metavar="BASE.zip", help="Original verified resolution archive")
+        command.add_argument("--expect-archive-sha256", metavar="DIGEST", help="Require the original archive file checksum")
+        command.add_argument("--expect-head-sha256", required=command is amend, metavar="DIGEST",
+                             help="Expected current revision checksum, or the archived final checksum for the first amendment")
+    amend.add_argument("--history", metavar="PRIOR.json", help="Previously recorded amendments to extend")
+    amend.add_argument("--because", required=True, help="Reason for correcting the previous record")
+    for command in (amend_check, amend_export):
+        command.add_argument("history", metavar="HISTORY.json", help="Detached amendment history")
     for command in (pair, decide, decision_check, issue, reconcile, resolve, final_check):
         command.add_argument("handoff", metavar="HANDOFF.json")
         command.add_argument("left", metavar="LEFT.json")
@@ -144,18 +158,19 @@ def command_line():
         command.add_argument("--issued", metavar="ISSUED.json", help="Also verify a saved copy of the outgoing follow-up")
         command.add_argument("--expect-issued-sha256", metavar="DIGEST", help="Require the issued handoff checksum")
         command.add_argument("--expect-return-sha256", metavar="DIGEST", help="Require the returned response checksum")
-    resolve.add_argument("--by", dest="author", required=True, help="Self-declared sender recording the dispositions")
-    resolve.add_argument("--accept", nargs=3, action="append", default=[], metavar=("ORIGINAL_N", "STATE", "REASON"),
-                         help="Accept the field comparison and mark the original review open or complete")
-    resolve.add_argument("--decline", nargs=2, action="append", default=[], metavar=("ORIGINAL_N", "REASON"),
-                         help="Decline to use the returned comparison and keep the original question open")
-    resolve.add_argument("--keep-open", nargs=2, action="append", default=[], metavar=("ORIGINAL_N", "REASON"),
-                         help="Keep a question open after the reviewer returned an unresolved answer")
+    for command in (resolve, amend):
+        command.add_argument("--by", dest="author", required=True, help="Self-declared sender recording the dispositions")
+        command.add_argument("--accept", nargs=3, action="append", default=[], metavar=("ORIGINAL_N", "STATE", "REASON"),
+                             help="Accept the field comparison and mark the original review open or complete")
+        command.add_argument("--decline", nargs=2, action="append", default=[], metavar=("ORIGINAL_N", "REASON"),
+                             help="Decline to use the returned comparison and keep the original question open")
+        command.add_argument("--keep-open", nargs=2, action="append", default=[], metavar=("ORIGINAL_N", "REASON"),
+                             help="Keep a question open after the reviewer returned an unresolved answer")
     final_check.add_argument("resolution", metavar="FINAL.json", help="Sender's detached final disposition")
     final_check.add_argument("--expect-resolution-sha256", metavar="DIGEST", help="Require the recorded final checksum")
-    for command in (decide, issue, resolve):
+    for command in (decide, issue, resolve, amend, amend_export):
         command.add_argument("--output", "-o", type=Path, required=True, help="New destination for the generated file")
-    for command in (decision_check, reconcile, final_check):
+    for command in (decision_check, reconcile, final_check, amend_check):
         command.add_argument("--format", choices=("text", "json"), default="text")
         command.add_argument("--output", "-o", type=Path, help="Write to a new report file instead of stdout")
     for report in (intake, check, pair):
@@ -243,6 +258,25 @@ def final_actions(args):
     return actions
 
 
+def amendment_command(args):
+    archive = resolution_archive.read_archive(args.archive)
+    require_digest(args.expect_archive_sha256, hashlib.sha256(archive).hexdigest(), "base archive")
+    base = resolution_amendments.open_base(archive)
+    history = resolution_amendments.read_history(args.history) if args.history is not None else None
+    if args.command == "amend-resolution":
+        revised = resolution_amendments.append(base, history, args.expect_head_sha256,
+                                              args.author, args.because, final_actions(args))
+        write_new(args.output, packet_bytes(revised))
+        print("Amendment head SHA-256", revised["head_sha256"])
+        return
+    report, final = resolution_amendments.inspect(base, history, args.expect_head_sha256)
+    if args.command == "export-amended":
+        write_new(args.output, packet_bytes(final))
+        print("Exported amended resolution", final["sha256"])
+    else:
+        write_report(args, report, amendment_report)
+
+
 def followup_command(args, checked, left, right, decision):
     returned = paired_input(args.returned, args.expect_return_sha256, "follow-up return")
     issued = read_checked(args.issued) if args.issued is not None else None
@@ -287,6 +321,9 @@ def main(argv=None):
     parser = command_line()
     args = parser.parse_args(argv)
     try:
+        if args.command in ("amend-resolution", "check-amendments", "export-amended"):
+            amendment_command(args)
+            return 0
         if args.command in ("pack-resolution", "restore-resolution"):
             archive_command(args)
             return 0
