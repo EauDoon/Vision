@@ -1,5 +1,6 @@
 """Exchange a read-only incident handoff and check a reviewer's response against its evidence."""
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -19,6 +20,7 @@ import followup_reconciliation
 import reconciliation_report
 import followup_resolution
 import resolution_report
+import resolution_archive
 
 
 def write_new(destination, data):
@@ -36,6 +38,43 @@ def write_new(destination, data):
     finally:
         if staged is not None:
             staged.unlink(missing_ok=True)
+
+
+def restore_inputs(destination, members):
+    """Publish the six files together inside an exclusively reserved recipient directory."""
+    destination = Path(destination)
+    with tempfile.TemporaryDirectory(prefix=".vision-receive-", dir=destination.parent) as scratch:
+        staged = Path(scratch) / "inputs"
+        staged.mkdir(mode=0o700)
+        for name in resolution_archive.ROLE_NAMES:
+            with (staged / name).open("xb") as stream:
+                stream.write(members[name])
+                stream.flush()
+                os.fsync(stream.fileno())
+        destination.mkdir(mode=0o700)
+        try:
+            staged.rename(destination / "inputs")
+        except BaseException:
+            # Only remove our empty reservation. Existing and concurrently created files survive.
+            destination.rmdir()
+            raise
+
+
+def archive_command(args):
+    if args.command == "pack-resolution":
+        paths = {name: getattr(args, Path(name).stem) for name in resolution_archive.ROLE_NAMES}
+        data, manifest = resolution_archive.pack(paths, args.expect_resolution_sha256)
+        checksum = hashlib.sha256(data).hexdigest()
+        write_new(args.output, data)
+        print("Packed verified resolution", manifest["resolution_sha256"])
+    else:
+        data = resolution_archive.read_archive(args.archive)
+        checksum = hashlib.sha256(data).hexdigest()
+        require_digest(args.expect_archive_sha256, checksum, "archive file")
+        members, manifest = resolution_archive.unpack(data, args.expect_resolution_sha256)
+        restore_inputs(args.output, members)
+        print("Restored six verified inputs for resolution", manifest["resolution_sha256"])
+    print("Archive SHA-256", checksum)
 
 
 def positive_id(value):
@@ -126,6 +165,16 @@ def command_line():
     for reader in (intake, extract, respond, check, pair, decide, decision_check, issue, reconcile, resolve, final_check):
         reader.add_argument("--expect-sha256", metavar="DIGEST",
                             help="Also require this previously recorded handoff checksum")
+    pack = commands.add_parser("pack-resolution", help="Verify a final exchange and pack its six exact files into one archive")
+    for name, role in zip(resolution_archive.ROLE_NAMES, ("HANDOFF", "LEFT", "RIGHT", "DECISION", "RETURN", "FINAL")):
+        pack.add_argument(Path(name).stem, metavar=role + ".json")
+    pack.add_argument("--output", "-o", type=Path, required=True, help="New ZIP file")
+    restore = commands.add_parser("restore-resolution", help="Verify an exchange archive and restore its six original inputs")
+    restore.add_argument("archive", metavar="EXCHANGE.zip")
+    restore.add_argument("--output", "-o", type=Path, required=True, help="New directory for the verified inputs folder")
+    restore.add_argument("--expect-archive-sha256", metavar="DIGEST", help="Require a previously recorded archive file checksum")
+    for command in (pack, restore):
+        command.add_argument("--expect-resolution-sha256", metavar="DIGEST", help="Require a previously recorded canonical final checksum")
     return parser
 
 
@@ -238,6 +287,9 @@ def main(argv=None):
     parser = command_line()
     args = parser.parse_args(argv)
     try:
+        if args.command in ("pack-resolution", "restore-resolution"):
+            archive_command(args)
+            return 0
         if args.command == "prepare":
             questions = [dict(alert_id=positive_id(ident), question=text) for ident, text in args.question]
             brief = dict(title=args.title, prepared_by=args.prepared_by, purpose=args.purpose, questions=questions)
@@ -274,6 +326,8 @@ def main(argv=None):
         write_report(args, model, handoff_review)
         return 0
     except FileExistsError:
+        if args.command == "restore-resolution":
+            parser.exit(1, "Destination already exists. Choose a new directory.\n")
         parser.exit(1, "Destination already exists. Choose a new filename.\n")
     except OSError:
         parser.exit(1, "Unable to read the input or create the output. Check the path, permissions and available space.\n")

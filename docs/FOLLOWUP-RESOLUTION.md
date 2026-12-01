@@ -70,3 +70,5 @@ The v2.7 example above ran on the retained files. Its report preserved every fie
 | Separately valid v2.6 return to the same issued handoff | `bb070a533671739c92eac11ca5424d46c4b2a8f6e17ad6aff0ad3273928faa59` |
 
 The alternative return changed reviewer prose. Checking the existing final record against that return failed, although the alternative was valid against the issued handoff. The original embedded case file retained its raw-byte SHA-256 of `e6f74aeceb38eda56e365803a395ce045b0bc253a93d4474b4723e55cd1a5c89`.
+
+For offline transfer or backup, [pack and restore the complete verified exchange](RESOLUTION-ARCHIVE.md).
