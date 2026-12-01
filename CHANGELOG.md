@@ -2,6 +2,11 @@
 
 Changes that affect how Vision is used, newest first. Release evidence and limits live in the [verification record](docs/VERIFICATION.md).
 
+## 2.9.0 (1 Dec 2026)
+
+- Correct selected sender judgments against a verified archive. The detached history preserves who changed each question, the reason for the correction, and its predecessor.
+- Verify the full history against a trusted revision checksum and export the effective final for existing readers. [Correction workflow](docs/RESOLUTION-AMENDMENTS.md).
+
 ## 2.8.0 (1 Dec 2026)
 
 - Pack a verified final review and its five supporting inputs into one offline exchange archive. A receiving operator can restore all six original files together and recheck the final disposition in Vision 2.7.
