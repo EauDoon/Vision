@@ -2,6 +2,11 @@
 
 Changes that affect how Vision is used, newest first. Release evidence and limits live in the [verification record](docs/VERIFICATION.md).
 
+## 2.6.0 (1 Dec 2026)
+
+- Reconcile a returned follow-up with the sender's original questions and decisions. See which field checks need sender judgment and which questions reviewers left unresolved.
+- Recover the exact issued handoff from the original files when the outgoing copy is missing. A saved copy can also be verified against that reconstruction. [Workflow and compatibility evidence](docs/FOLLOWUP-RECONCILIATION.md).
+
 ## 2.5.0 (1 Dec 2026)
 
 - After comparing two returned reviews, record a justified decision for each original question. A later reader can verify the chosen field comparison against both returns and the source.

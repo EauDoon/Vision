@@ -1,5 +1,5 @@
 """Detached sender decisions and follow-up briefs for a verified pair of reviewer returns."""
-from handoff_packet import MAX_HANDOFF_BYTES, MAX_QUESTIONS, _bounded_read, _checksum, _fields, _parse, _text, build
+from handoff_packet import MAX_HANDOFF_BYTES, MAX_QUESTIONS, _bounded_read, _brief, _checksum, _fields, _parse, _text
 from paired_review import compare_returns
 from reviewer_response import _claim
 from store import digest, encode
@@ -107,18 +107,23 @@ def _followup_brief(checked, record, links):
     )
 
 
+def _issuance_body(checked, record, links):
+    envelope, packet, _, _ = checked
+    brief = _brief(_followup_brief(checked, record, links), packet, received=False)
+    # The checked source section contains the exact file bytes, encoding and both source digests.
+    # The 2.5 issuing CLI writes compact JSON in insertion order, even after a recipient reformats the original.
+    source = {key: envelope["source"][key] for key in ("encoding", "byte_length", "raw_sha256", "packet_sha256", "data")}
+    return dict(schema=envelope["schema"], integrity=envelope["integrity"], source=source, brief=brief)
+
+
 def _check_followup_budget(checked, record, links):
     if not links:
         return
-    envelope, _, original_brief, _ = checked
-    brief = _followup_brief(checked, record, links)
-    for question, old_number in zip(brief["questions"], links):
-        question["anchor"] = original_brief["questions"][old_number-1]["anchor"]
-    # Source base64 already exists, has no escaped characters and stays byte-identical.
-    # Replace it by an empty string to size the new envelope without copying a 16 MiB source.
-    source = {**envelope["source"], "data": ""}
-    framed = {**envelope, "source": source, "brief": brief}
-    size = len(encode(framed).encode("utf-8")) + len(envelope["source"]["data"]) + 1
+    body = _issuance_body(checked, record, links)
+    # Base64 length can be added without serializing the file bytes. A SHA-256 is 64 hex digits.
+    source = {**body["source"], "data": ""}
+    framed = {**body, "source": source, "sha256": "0"*64}
+    size = len(encode(framed).encode("utf-8")) + len(body["source"]["data"]) + 1
     if size > MAX_HANDOFF_BYTES:
         raise ValueError("Requested follow-up exceeds the 24 MiB handoff file budget.")
 
@@ -210,10 +215,16 @@ def read_decision(path):
     return record
 
 
-def build_followup(checked, left, right, record):
-    """Generate a standard handoff from the original case bytes and the explicit follow-up requests."""
-    result = verify_decision(checked, left, right, record)
+def _issued_from_verified(checked, record, result):
+    """Build the issued tuple after verify_decision has checked the ordered pair and sender actions."""
     links = {r["number"]: r["followup_number"] for r in result["questions"] if r["followup_number"] is not None}
     if not links:
         raise ValueError("No follow-up questions were requested in this decision.")
-    return build(checked[3], _followup_brief(checked, record, links))
+    body = _issuance_body(checked, record, links)
+    return ({**body, "sha256": digest(body)}, checked[1], body["brief"], checked[3])
+
+
+def build_followup(checked, left, right, record):
+    """Generate a standard handoff from the original case bytes and the explicit follow-up requests."""
+    result = verify_decision(checked, left, right, record)
+    return _issued_from_verified(checked, record, result)[0]
