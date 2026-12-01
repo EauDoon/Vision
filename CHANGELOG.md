@@ -2,6 +2,11 @@
 
 Changes that affect how Vision is used, newest first. Release evidence and limits live in the [verification record](docs/VERIFICATION.md).
 
+## 2.5.0 (1 Dec 2026)
+
+- After comparing two returned reviews, record a justified decision for each original question. A later reader can verify the chosen field comparison against both returns and the source.
+- Issue a follow-up handoff containing only the questions the sender requests, with their original alert anchors and exact case bytes. Existing handoff readers can open it. [Sender decision workflow](docs/SENDER-DECISIONS.md).
+
 ## 2.4.0 (30 Nov 2026)
 
 - Compare two distinct returned reviews against the original handoff. See both reviewers' literal claims, exact observations, dispositions and notes in one question-by-question report.
