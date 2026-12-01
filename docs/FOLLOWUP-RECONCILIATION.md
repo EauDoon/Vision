@@ -54,3 +54,5 @@ To check the chain using the existing v2.5 commands:
 A mismatched sibling decision or return, swapped original sides, incorrect pin, rehashed false predicate, or decision without follow-ups fails before report output. File output requires a new destination. The workflow checks the entire chain before publishing the report. It performs no case-status transition and assigns no finding about an address owner or transfer cause.
 
 Run the independent CLI acceptance suite with `python3 -m unittest discover -s tests -p test_reconcile_followup_cli.py -v`. The suite creates local fixtures, exercises four original questions citing the same alert, removes the saved issued handoff, and compares the new output with the prior decision and single-response readbacks.
+
+After reconciliation, [record the sender’s final disposition](FOLLOWUP-RESOLUTION.md) to preserve which original reviews remain open.
