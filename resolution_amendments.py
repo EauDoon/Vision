@@ -89,11 +89,16 @@ def _validate(history):
     _check_seal(history,"History")
 
 
-def read_history(path):
-    """Verify structure, budgets and internal checksums; inspect() also verifies the snapshots against the archive."""
-    history = _parse(_bounded_read(path, MAX_HISTORY_BYTES, "Amendment history"), max_items=4096)
+def read_history_file(path):
+    """Return one bounded file snapshot and the history parsed from those exact bytes."""
+    raw = _bounded_read(path, MAX_HISTORY_BYTES, "Amendment history")
+    history = _parse(raw, max_items=4096)
     _validate(history)
-    return history
+    return raw, history
+
+
+def read_history(path):
+    return read_history_file(path)[1]
 
 
 def _replace(base, current, author, actions):
@@ -190,3 +195,20 @@ def inspect(base, history, expected_head=None):
                   limits=[INTEGRITY, "The exported snapshot names the latest assembler. Per-question attribution "
                           "records the last action change; carried-forward rows keep their earlier authors."])
     return report, current
+
+
+
+def receive(base, local, incoming, *, local_head=None, incoming_head=None):
+    """Verify both accounts against the archive and accept only a continuation of local."""
+    _replay(base, local, local_head)
+    _replay(base, incoming, incoming_head)
+    before = local["revisions"]
+    after = incoming["revisions"]
+    common_head = base["final"]["sha256"]
+    for previous, received in zip(before, after):
+        if previous["sha256"] != received["sha256"]:
+            raise ValueError(f"Histories diverge at revision {previous['number']}. Last shared head: {common_head}.")
+        common_head = previous["sha256"]
+    if len(after) < len(before):
+        raise ValueError(f"Incoming history ends at revision {len(after)}; local history already has {len(before)}.")
+    return len(after) - len(before)

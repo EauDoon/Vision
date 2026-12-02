@@ -128,11 +128,15 @@ def command_line():
     amend = commands.add_parser("amend-resolution", help="Record a correction against an exact sender disposition or history head")
     amend_check = commands.add_parser("check-amendments", help="Verify the correction history and show the effective judgments")
     amend_export = commands.add_parser("export-amended", help="Export the verified corrected final for an existing Vision reader")
-    for command in (amend, amend_check, amend_export):
+    receive = commands.add_parser("receive-amendments", help="Accept a verified update that preserves the entire local amendment history")
+    for command in (amend, amend_check, amend_export, receive):
         command.add_argument("archive", metavar="BASE.zip", help="Original verified resolution archive")
         command.add_argument("--expect-archive-sha256", metavar="DIGEST", help="Require the original archive file checksum")
         command.add_argument("--expect-head-sha256", required=command is amend, metavar="DIGEST",
                              help="Expected current revision checksum, or the archived final checksum for the first amendment")
+    receive.add_argument("local", metavar="LOCAL.json", help="History already held by the recipient")
+    receive.add_argument("incoming", metavar="INCOMING.json", help="History offered as its continuation")
+    receive.add_argument("--expect-local-head-sha256", metavar="DIGEST", help="Require this trusted local revision head")
     amend.add_argument("--history", metavar="PRIOR.json", help="Previously recorded amendments to extend")
     amend.add_argument("--because", required=True, help="Reason for correcting the previous record")
     for command in (amend_check, amend_export):
@@ -168,7 +172,7 @@ def command_line():
                              help="Keep a question open after the reviewer returned an unresolved answer")
     final_check.add_argument("resolution", metavar="FINAL.json", help="Sender's detached final disposition")
     final_check.add_argument("--expect-resolution-sha256", metavar="DIGEST", help="Require the recorded final checksum")
-    for command in (decide, issue, resolve, amend, amend_export):
+    for command in (decide, issue, resolve, amend, amend_export, receive):
         command.add_argument("--output", "-o", type=Path, required=True, help="New destination for the generated file")
     for command in (decision_check, reconcile, final_check, amend_check):
         command.add_argument("--format", choices=("text", "json"), default="text")
@@ -262,6 +266,15 @@ def amendment_command(args):
     archive = resolution_archive.read_archive(args.archive)
     require_digest(args.expect_archive_sha256, hashlib.sha256(archive).hexdigest(), "base archive")
     base = resolution_amendments.open_base(archive)
+    if args.command == "receive-amendments":
+        local = resolution_amendments.read_history(args.local)
+        raw, incoming = resolution_amendments.read_history_file(args.incoming)
+        added = resolution_amendments.receive(base, local, incoming, local_head=args.expect_local_head_sha256,
+                                              incoming_head=args.expect_head_sha256)
+        write_new(args.output, raw)
+        print(f"Accepted amendment history with {added} new revision(s).")
+        print("Amendment head SHA-256", incoming["head_sha256"])
+        return
     history = resolution_amendments.read_history(args.history) if args.history is not None else None
     if args.command == "amend-resolution":
         revised = resolution_amendments.append(base, history, args.expect_head_sha256,
@@ -321,7 +334,7 @@ def main(argv=None):
     parser = command_line()
     args = parser.parse_args(argv)
     try:
-        if args.command in ("amend-resolution", "check-amendments", "export-amended"):
+        if args.command in ("amend-resolution", "check-amendments", "export-amended", "receive-amendments"):
             amendment_command(args)
             return 0
         if args.command in ("pack-resolution", "restore-resolution"):
