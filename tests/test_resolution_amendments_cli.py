@@ -188,6 +188,49 @@ class ResolutionAmendmentCLI(unittest.TestCase):
         self.rejected(*pre,*FIRST)
         self.rejected(*pre,"--expect-head-sha256","f"*64,*FIRST)
 
+    def test_receive_preserves_the_exact_continuation_and_replays_at_a_clean_desk(self):
+        one, two = self.history()
+        incoming = json.dumps(two, indent=3).replace("\n", "\r\n").encode()
+        (self.d / "incoming.json").write_bytes(incoming)
+        receiver = self.root / "receiving desk"
+        receiver.mkdir()
+        for name in ("base.zip", "one.json", "incoming.json"):
+            (receiver / name).write_bytes((self.d / name).read_bytes())
+        result = cli.ok(receiver, "receive-amendments", "base.zip", "one.json", "incoming.json",
+                        "--expect-local-head-sha256", one["head_sha256"],
+                        "--expect-head-sha256", two["head_sha256"], "-o", "accepted.json")
+        self.assertIn("1 new revision", result)
+        self.assertEqual((receiver / "accepted.json").read_bytes(), incoming)
+        self.assertEqual(cli.ok(receiver, "check-amendments", "base.zip", "accepted.json", "--format", "json"),
+                         cli.ok(self.d, "check-amendments", "base.zip", "two.json", "--format", "json"))
+        equal = cli.ok(receiver, "receive-amendments", "base.zip", "accepted.json", "incoming.json",
+                       "-o", "duplicate.json")
+        self.assertIn("0 new revision", equal)
+        self.assertEqual((receiver / "duplicate.json").read_bytes(), incoming)
+
+    def test_receive_refuses_rollback_and_equal_outcome_on_a_sibling(self):
+        one, two = self.history()
+        fork = self.amend("one.json", one["head_sha256"], "Second desk", "A different review occurred.",
+                          SECOND, "fork.json")
+        self.assertEqual(fork["revisions"][-1]["after_resolution_sha256"],
+                         two["revisions"][-1]["after_resolution_sha256"])
+        wrong = cli.run(self.d, "receive-amendments", "base.zip", "two.json", "fork.json", "-o", "bad.json")
+        self.assertNotEqual(wrong.returncode, 0)
+        self.assertIn("revision 2", wrong.stderr)
+        self.assertIn(one["head_sha256"], wrong.stderr)
+        self.assertFalse((self.d / "bad.json").exists())
+        self.rejected("receive-amendments", "base.zip", "two.json", "one.json")
+        self.rejected("receive-amendments", "base.zip", "one.json", "two.json",
+                      "--expect-local-head-sha256", fork["head_sha256"])
+        self.rejected("receive-amendments", "base.zip", "one.json", "two.json",
+                      "--expect-head-sha256", two["revisions"][-1]["after_resolution_sha256"])
+        (self.d / "other.zip").write_bytes(self.twin)
+        self.rejected("receive-amendments", "other.zip", "one.json", "two.json")
+        before = (self.d / "one.json").read_bytes()
+        existing = cli.run(self.d, "receive-amendments", "base.zip", "one.json", "two.json", "-o", "one.json")
+        self.assertNotEqual(existing.returncode, 0)
+        self.assertEqual((self.d / "one.json").read_bytes(), before)
+
     def test_new_outputs_cannot_overwrite_archive_prior_history_or_existing_export(self):
         one=self.amend(None,self.base_head,"Desk","Document completion.",FIRST,"one.json")
         (self.d/"owned.json").write_bytes(b"existing sender data\n")
