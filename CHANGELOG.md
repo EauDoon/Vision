@@ -2,6 +2,10 @@
 
 Changes that affect how Vision is used, newest first. Release evidence and limits live in the [verification record](docs/VERIFICATION.md).
 
+## Unreleased
+
+Recipients can accept a verified amendment history that extends their current copy. The CLI refuses an older or divergent branch and preserves the incoming bytes for existing readers. [Receive updates](docs/RESOLUTION-AMENDMENTS.md#receive-updates-from-another-desk).
+
 ## 2.9.0 (1 Dec 2026)
 
 - Correct selected sender judgments against a verified archive. The detached history preserves who changed each question, the reason for the correction, and its predecessor.
