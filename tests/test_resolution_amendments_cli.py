@@ -245,3 +245,53 @@ class ResolutionAmendmentCLI(unittest.TestCase):
                 self.assertEqual(result.stdout,"")
                 self.assertEqual((self.d/dest).read_bytes(),before)
                 self.assertFalse(list(self.d.glob(".vision-handoff-*")))
+
+    def test_compare_equal_dispositions_with_distinct_review_records(self):
+        one, two = self.history()
+        fork = self.amend("one.json", one["head_sha256"], "Second desk", "Independent rationale.",
+                          SECOND, "fork.json")
+        before = {p.name: p.read_bytes() for p in self.d.iterdir()}
+        report = json.loads(cli.ok(self.d, "compare-amendments", "base.zip", "two.json", "fork.json",
+                                   "--expect-left-sha256", two["head_sha256"], "--expect-right-sha256",
+                                   fork["head_sha256"], "--format", "json"))
+        self.assertEqual(report["relation"], "diverged")
+        self.assertEqual(report["shared_head_sha256"], one["head_sha256"])
+        self.assertEqual(report["left_final_sha256"], report["right_final_sha256"])
+        q, = report["questions"]
+        self.assertEqual((q["number"], q["same_final_action"]), (2, True))
+        for side, history in (("left", two), ("right", fork)):
+            self.assertEqual(q[side][0]["because"], history["revisions"][1]["because"])
+            self.assertEqual(q[side + "_action"], history["revisions"][1]["actions"][0])
+        self.assertEqual({p.name: p.read_bytes() for p in self.d.iterdir()}, before)
+        self.rejected("compare-amendments", "base.zip", "two.json", "fork.json",
+                      "--expect-left-sha256", fork["head_sha256"])
+        (self.d / "other.zip").write_bytes(self.twin)
+        self.rejected("compare-amendments", "other.zip", "two.json", "fork.json")
+
+    def test_compare_independent_questions_and_continuations_at_clean_recipient(self):
+        one, two = self.history()
+        self.amend("one.json", one["head_sha256"], "Third desk", "Track the open follow-up.",
+                   ("--keep-open", "4", "Request further evidence."), "right.json")
+        receiver = self.root / "recipient"
+        receiver.mkdir()
+        for name in ("base.zip", "one.json", "two.json", "right.json"):
+            (receiver / name).write_bytes((self.d / name).read_bytes())
+        def compare(left, right):
+            return json.loads(cli.ok(receiver, "compare-amendments", "base.zip", left, right, "--format", "json"))
+        split = compare("two.json", "right.json")
+        q2, q4 = split["questions"]
+        self.assertEqual([(q["number"], len(q["left"]), len(q["right"]), q["same_final_action"])
+                          for q in (q2, q4)], [(2, 1, 0, False), (4, 0, 1, False)])
+        for side, name in (("left", "two.json"), ("right", "right.json")):
+            cli.ok(receiver, "export-amended", "base.zip", name, "-o", side + "-final.json")
+            exported = json.loads((receiver / (side + "-final.json")).read_bytes())
+            self.assertEqual(exported["sha256"], split[side + "_final_sha256"])
+            by_number = {row["number"]: row for row in exported["actions"]}
+            for q in split["questions"]:
+                action = q[side + "_action"]
+                self.assertEqual(action, {k: by_number[q["number"]][k] for k in action})
+        self.assertEqual(compare("one.json", "two.json")["relation"], "right_extends_left")
+        self.assertEqual(compare("two.json", "one.json")["relation"], "left_extends_right")
+        same = compare("two.json", "two.json")
+        self.assertEqual((same["relation"], same["questions"]), ("identical", []))
+        self.assertIn("Original Q4", cli.ok(receiver, "compare-amendments", "base.zip", "two.json", "right.json"))

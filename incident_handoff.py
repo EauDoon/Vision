@@ -23,6 +23,7 @@ import resolution_report
 import resolution_archive
 import resolution_amendments
 import amendment_report
+import amendment_comparison_report
 
 
 def write_new(destination, data):
@@ -129,11 +130,16 @@ def command_line():
     amend_check = commands.add_parser("check-amendments", help="Verify the correction history and show the effective judgments")
     amend_export = commands.add_parser("export-amended", help="Export the verified corrected final for an existing Vision reader")
     receive = commands.add_parser("receive-amendments", help="Accept a verified update that preserves the entire local amendment history")
-    for command in (amend, amend_check, amend_export, receive):
+    compare = commands.add_parser("compare-amendments", help="Review the changes on each side of a verified amendment split")
+    for command in (amend, amend_check, amend_export, receive, compare):
         command.add_argument("archive", metavar="BASE.zip", help="Original verified resolution archive")
         command.add_argument("--expect-archive-sha256", metavar="DIGEST", help="Require the original archive file checksum")
-        command.add_argument("--expect-head-sha256", required=command is amend, metavar="DIGEST",
+        command.add_argument("--expect-right-sha256" if command is compare else "--expect-head-sha256",
+                             dest="expect_head_sha256", required=command is amend, metavar="DIGEST",
                              help="Expected current revision checksum, or the archived final checksum for the first amendment")
+    compare.add_argument("left", metavar="LEFT.json")
+    compare.add_argument("right", metavar="RIGHT.json")
+    compare.add_argument("--expect-left-sha256", metavar="DIGEST", help="Require the left revision head")
     receive.add_argument("local", metavar="LOCAL.json", help="History already held by the recipient")
     receive.add_argument("incoming", metavar="INCOMING.json", help="History offered as its continuation")
     receive.add_argument("--expect-local-head-sha256", metavar="DIGEST", help="Require this trusted local revision head")
@@ -174,7 +180,7 @@ def command_line():
     final_check.add_argument("--expect-resolution-sha256", metavar="DIGEST", help="Require the recorded final checksum")
     for command in (decide, issue, resolve, amend, amend_export, receive):
         command.add_argument("--output", "-o", type=Path, required=True, help="New destination for the generated file")
-    for command in (decision_check, reconcile, final_check, amend_check):
+    for command in (decision_check, reconcile, final_check, amend_check, compare):
         command.add_argument("--format", choices=("text", "json"), default="text")
         command.add_argument("--output", "-o", type=Path, help="Write to a new report file instead of stdout")
     for report in (intake, check, pair):
@@ -266,6 +272,12 @@ def amendment_command(args):
     archive = resolution_archive.read_archive(args.archive)
     require_digest(args.expect_archive_sha256, hashlib.sha256(archive).hexdigest(), "base archive")
     base = resolution_amendments.open_base(archive)
+    if args.command == "compare-amendments":
+        left = resolution_amendments.read_history(args.left)
+        right = resolution_amendments.read_history(args.right)
+        report = resolution_amendments.compare(base, left, right, args.expect_left_sha256, args.expect_head_sha256)
+        write_report(args, report, amendment_comparison_report)
+        return
     if args.command == "receive-amendments":
         local = resolution_amendments.read_history(args.local)
         raw, incoming = resolution_amendments.read_history_file(args.incoming)
@@ -334,7 +346,7 @@ def main(argv=None):
     parser = command_line()
     args = parser.parse_args(argv)
     try:
-        if args.command in ("amend-resolution", "check-amendments", "export-amended", "receive-amendments"):
+        if args.command in ("amend-resolution", "check-amendments", "export-amended", "receive-amendments", "compare-amendments"):
             amendment_command(args)
             return 0
         if args.command in ("pack-resolution", "restore-resolution"):

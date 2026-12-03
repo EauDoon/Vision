@@ -212,3 +212,41 @@ def receive(base, local, incoming, *, local_head=None, incoming_head=None):
     if len(after) < len(before):
         raise ValueError(f"Incoming history ends at revision {len(after)}; local history already has {len(before)}.")
     return len(after) - len(before)
+
+
+def compare(base, left, right, left_head=None, right_head=None):
+    """Describe verified changes since the last common revision, including changes later undone."""
+    left_final, _, left_tip, left_steps, _ = _replay(base, left, left_head)
+    right_final, _, right_tip, right_steps, _ = _replay(base, right, right_head)
+    shared = 0
+    for first, second in zip(left_steps, right_steps):
+        if first["sha256"] != second["sha256"]:
+            break
+        shared += 1
+    rows = {}
+    for side, steps in (("left", left_steps), ("right", right_steps)):
+        for step in steps[shared:]:
+            for change in step["changes"]:
+                number = change["number"]
+                row = rows.setdefault(number, dict(number=number, shared_action=change["old"], left=[], right=[]))
+                row[side].append(dict(revision=step["number"], author=step["author"], because=step["because"],
+                                      head_sha256=step["sha256"], action=change["new"]))
+    for row in rows.values():
+        for side in ("left", "right"):
+            changes = row[side]
+            row[side + "_action"] = changes[-1]["action"] if changes else row["shared_action"]
+        row["same_final_action"] = row["left_action"] == row["right_action"]
+    if shared == len(left_steps) == len(right_steps):
+        relation = "identical"
+    elif shared == len(left_steps):
+        relation = "right_extends_left"
+    elif shared == len(right_steps):
+        relation = "left_extends_right"
+    else:
+        relation = "diverged"
+    return dict(schema="vision/amendment-comparison@1", relation=relation,
+                base_archive_sha256=base["archive_sha256"], shared_revisions=shared,
+                shared_head_sha256=left_steps[shared-1]["sha256"] if shared else base["final"]["sha256"],
+                left_head_sha256=left_tip, right_head_sha256=right_tip,
+                left_final_sha256=left_final["sha256"], right_final_sha256=right_final["sha256"],
+                questions=[rows[n] for n in sorted(rows)])
