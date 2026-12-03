@@ -95,3 +95,13 @@ python3 incident_handoff.py check-amendments base.zip accepted.json
 The first command replays both histories against the base archive, then checks every local revision against the corresponding incoming revision. A continuation produces a new file containing the exact incoming bytes and prints the number of new revisions and the accepted head checksum. Receiving an identical history to a new destination reports zero new revisions. Retain the accepted file for your next comparison. Output paths must be new.
 
 An older history or a sibling branch is refused before any output file is created. A sibling can reach exactly the same judgment through a different rationale. The refusal identifies the first differing revision and the last shared head so the desks can review their decisions independently. If you have trusted checksums, use `--expect-local-head-sha256` for the retained history, `--expect-head-sha256` for the incoming history, and `--expect-archive-sha256` for the base ZIP. The command checks ancestry within these files. Authors are self-declared and the check cannot establish which branch is authoritative.
+
+### Review a refused fork
+
+Give the receiving desk the original archive and both amendment histories. The following read-only command checks both histories and prints the actions on each original question since their last shared revision.
+
+```sh
+python3 incident_handoff.py compare-amendments base.zip current.json incoming.json
+```
+
+Each side lists its final action and the author label, revision and rationale of each intervening change. An empty list on one side means its shared action carried forward. Two branches can reach the same final action after different reviews. The report preserves both trails. It also distinguishes an identical history from either direction of continuation. Use `--format json` for structured output, `--expect-left-sha256` and `--expect-right-sha256` to pin the left and right heads respectively, and `--expect-archive-sha256` for the original archive. To accept a continuation, use `receive-amendments`. Choosing between conflicting judgments remains a reviewer decision.
