@@ -65,6 +65,21 @@ class Workbench(unittest.TestCase):
         # Punctuation is treated literally, never as a SQL pattern.
         self.assertEqual(self.req('/api/search?q=%25')[1]['labels'],[])
 
+    def test_search_requires_unambiguous_scope_for_view_and_export(self):
+        for route in ('/api/search', '/api/search-export'):
+            for query in ('q=ETH&q=UNIT', 'q=&q=ETH', 'query=ETH', 'q=UNIT&extra='):
+                with self.subTest(route=route, query=query):
+                    code, data = self.req(route + '?' + query)
+                    self.assertEqual(code, 400)
+                    self.assertIn('error', data)
+            for query in ('', '?q=', '?q=UNIT'):
+                with self.subTest(route=route, query=query):
+                    code, data = self.req(route + query)
+                    self.assertEqual(code, 200)
+                    events = data.get('snapshot', data)['events']
+                    samples = [row for row in events if row['dataset'] == 'synthetic']
+                    self.assertEqual(len(samples), 3 if query == '?q=UNIT' else 6)
+
     def test_03_crawl_end_to_end_with_recorded_rpc_shape(self):
         for _ in range(2):
             code,summary=self.req('/api/crawl',dict(address=A,blocks=1,end=10))

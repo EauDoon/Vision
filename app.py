@@ -175,8 +175,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200,dict(name="Vision",version=VERSION,counts=db.status(),
                 rpc_configured=bool(self.server.rpc_url),demo_address=DEMO_ADDRESS,boundary=BOUNDARY))
         if not write and path in ("/api/search","/api/search-export"):
-            qs=parse_qs(url.query,max_num_fields=4)
-            q=qs.get("q",[""])[0]
+            qs = parse_qs(url.query, keep_blank_values=True, strict_parsing=True, max_num_fields=4)
+            if set(qs) - {"q"} or len(qs.get("q", [])) > 1:
+                raise Problem(400, "Use one q parameter for a search.")
+            q = qs.get("q", [""])[0]
             if path.endswith("export"):
                 return self.json(200,db.search_export(q),"vision-index-extract.json")
             return self.json(200,db.search(q))
