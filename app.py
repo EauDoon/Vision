@@ -47,6 +47,30 @@ class Problem(Exception):
         self.status, self.message = status, message
 
 
+def workbench_url(target, received_target):
+    if target != received_target:
+        raise Problem(404, "Route not found.")
+    url = urlsplit(target)
+    # Static routes must be explicitly registered. Dynamic page aliases and
+    # the API have their own dispatch rules and never fall back to static IO.
+    if (url.path not in FILES and not url.path.startswith("/api/")
+            and url.path not in {"/replay", "/replay/packet.json", "/dossier", "/dossier.json", "/dossier.csv"}):
+        raise Problem(404, "Route not found.")
+    return url
+
+
+def read_public_asset(route):
+    entry = FILES.get(route)
+    if entry is None:
+        return None
+    name, mime = entry
+    root = STATIC.resolve()
+    asset = (root / name).resolve()
+    if not asset.is_relative_to(root):
+        raise Problem(404, "Route not found.")
+    return asset.read_bytes(), mime
+
+
 class VisionServer(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -90,6 +114,13 @@ class VisionServer(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     server_version = "Vision/2"
     sys_version = ""
+
+    def parse_request(self):
+        # Preserve the request target before the standard HTTP parser runs.
+        # The parser still owns request syntax, methods, versions and headers.
+        words = self.raw_requestline.decode("iso-8859-1").split()
+        self.received_target = words[1] if len(words) in (2, 3) else None
+        return super().parse_request()
 
     def setup(self):
         super().setup()
@@ -145,11 +176,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self,write):
         self.guard(write)
-        url=urlsplit(self.path)
+        url=workbench_url(self.path, self.received_target)
         path=url.path
-        if not write and path in FILES:
-            name,mime=FILES[path]
-            return self.send_data(200,(STATIC/name).read_bytes(),mime)
+        if not write:
+            asset = read_public_asset(path)
+            if asset is not None:
+                return self.send_data(200, *asset)
         if not write and path == "/replay":
             self.send_response(308)
             self.send_header("Location", "/replay/" + ("?" + url.query if url.query else ""))
@@ -175,8 +207,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200,dict(name="Vision",version=VERSION,counts=db.status(),
                 rpc_configured=bool(self.server.rpc_url),demo_address=DEMO_ADDRESS,boundary=BOUNDARY))
         if not write and path in ("/api/search","/api/search-export"):
-            qs=parse_qs(url.query,max_num_fields=4)
-            q=qs.get("q",[""])[0]
+            qs = parse_qs(url.query, keep_blank_values=True, strict_parsing=True, max_num_fields=4)
+            if set(qs) - {"q"} or len(qs.get("q", [])) > 1:
+                raise Problem(400, "Use one q parameter for a search.")
+            q = qs.get("q", [""])[0]
             if path.endswith("export"):
                 return self.json(200,db.search_export(q),"vision-index-extract.json")
             return self.json(200,db.search(q))
