@@ -47,6 +47,18 @@ class Problem(Exception):
         self.status, self.message = status, message
 
 
+def read_public_asset(route):
+    entry = FILES.get(route)
+    if entry is None:
+        return None
+    name, mime = entry
+    root = STATIC.resolve()
+    asset = (root / name).resolve()
+    if not asset.is_relative_to(root):
+        raise Problem(404, "Route not found.")
+    return asset.read_bytes(), mime
+
+
 class VisionServer(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -147,9 +159,10 @@ class Handler(BaseHTTPRequestHandler):
         self.guard(write)
         url=urlsplit(self.path)
         path=url.path
-        if not write and path in FILES:
-            name,mime=FILES[path]
-            return self.send_data(200,(STATIC/name).read_bytes(),mime)
+        if not write:
+            asset = read_public_asset(path)
+            if asset is not None:
+                return self.send_data(200, *asset)
         if not write and path == "/replay":
             self.send_response(308)
             self.send_header("Location", "/replay/" + ("?" + url.query if url.query else ""))
