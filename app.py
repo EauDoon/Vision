@@ -47,6 +47,18 @@ class Problem(Exception):
         self.status, self.message = status, message
 
 
+def workbench_url(target, received_target):
+    if target != received_target:
+        raise Problem(404, "Route not found.")
+    url = urlsplit(target)
+    # Static routes must be explicitly registered. Dynamic page aliases and
+    # the API have their own dispatch rules and never fall back to static IO.
+    if (url.path not in FILES and not url.path.startswith("/api/")
+            and url.path not in {"/replay", "/replay/packet.json", "/dossier", "/dossier.json", "/dossier.csv"}):
+        raise Problem(404, "Route not found.")
+    return url
+
+
 def read_public_asset(route):
     entry = FILES.get(route)
     if entry is None:
@@ -103,6 +115,13 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "Vision/2"
     sys_version = ""
 
+    def parse_request(self):
+        # Preserve the request target before the standard HTTP parser runs.
+        # The parser still owns request syntax, methods, versions and headers.
+        words = self.raw_requestline.decode("iso-8859-1").split()
+        self.received_target = words[1] if len(words) in (2, 3) else None
+        return super().parse_request()
+
     def setup(self):
         super().setup()
         self.connection.settimeout(20)
@@ -157,7 +176,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self,write):
         self.guard(write)
-        url=urlsplit(self.path)
+        url=workbench_url(self.path, self.received_target)
         path=url.path
         if not write:
             asset = read_public_asset(path)
