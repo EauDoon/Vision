@@ -25,6 +25,7 @@ class PublicAssetPolicy(unittest.TestCase):
     def handler(self, path):
         handler = object.__new__(app.Handler)
         handler.path = path
+        handler.received_target = path
         handler.headers = {"Host": "localhost:4173"}
         handler.server = SimpleNamespace(server_port=4173, store=None)
         handler.send_data = Mock()

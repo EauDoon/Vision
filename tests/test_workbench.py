@@ -5,10 +5,12 @@ import json
 import tempfile
 import threading
 import unittest
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import quote
 
-from app import VisionServer
+from app import Problem, VisionServer, workbench_url
 from chain import crawl
 from store import DEMO_ADDRESS, Store, digest
 from test_chain import Fixture, A, T, URL, H
@@ -50,7 +52,39 @@ class Workbench(unittest.TestCase):
             self.assertEqual(code,200)
             self.assertIn(token.encode(),data)
         for path in ('/app.py','/data/vision.sqlite3','/static/../app.py','/.env'):
-            self.assertEqual(self.req(path)[0],404)
+            # Evaluate the published route policy on these historical labels.
+            # They never become HTTP requests or filesystem operations.
+            with self.subTest(path=path):
+                with self.assertRaises(Problem) as refusal:
+                    workbench_url(path, path)
+                self.assertEqual(refusal.exception.status, 404)
+                with self.assertRaises(Problem) as changed:
+                    workbench_url("/index.html", path)
+                self.assertEqual(changed.exception.status, 404)
+
+        # Exercise the same parser, decision and response over the wire using
+        # only unregistered sample names and aliases of public assets.
+        with patch("app.read_public_asset", side_effect=AssertionError("unexpected asset lookup")) as reader:
+            for route in ("/sample-brochure.txt", "/examples/teal.json", "/.sample-brochure", "/static/./style.css"):
+                with self.subTest(route=route):
+                    self.assertEqual(self.req(route), (404, {"error":"Route not found."}))
+            reader.assert_not_called()
+
+    def test_changed_target_cannot_become_a_published_page_or_api_call(self):
+        original_parser = BaseHTTPRequestHandler.parse_request
+        for destination in ("/index.html", "/api/status"):
+            with self.subTest(destination=destination):
+                def altered_parser(handler):
+                    accepted = original_parser(handler)
+                    if accepted:
+                        handler.path = destination
+                    return accepted
+
+                # Model a parser upgrade using only ordinary public URLs.
+                with patch.object(BaseHTTPRequestHandler, "parse_request", altered_parser), \
+                     patch("app.read_public_asset", side_effect=AssertionError("unexpected asset lookup")) as reader:
+                    self.assertEqual(self.req("/static/style.css"), (404, {"error":"Route not found."}))
+                    reader.assert_not_called()
 
     def test_02_search_types_and_dataset_labels(self):
         status=self.req('/api/status')[1]
