@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+The offline case comparison accepts `-o FILE` to save a text, JSON or HTML report. It verifies both exports before saving and preserves any file already at the destination. [Compare two case exports](docs/CASE-COMPARISON.md).
+
 The search view and evidence export reject an unknown or repeated filter. This lets readers catch a mistyped query before downloading a broader set of transfers.
 
 Recipients can accept a verified amendment history that extends their current copy. The CLI refuses an older or divergent branch and preserves the incoming bytes for existing readers. [Receive updates](docs/RESOLUTION-AMENDMENTS.md#receive-updates-from-another-desk).

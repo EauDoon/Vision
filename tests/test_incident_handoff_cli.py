@@ -134,7 +134,7 @@ class IncidentHandoffCommand(unittest.TestCase):
         self.assertEqual(len(winners), 1)
         self.assertEqual(target.read_bytes(), str(winners[0]).encode() * 512)
         failed = self.directory / "unwritten"
-        with patch("incident_handoff.os.fsync", side_effect=OSError("test write failure")):
+        with patch("file_output.os.fsync", side_effect=OSError("test write failure")):
             with self.assertRaises(OSError):
                 write_new(failed,b"partial")
         self.assertFalse(failed.exists())
