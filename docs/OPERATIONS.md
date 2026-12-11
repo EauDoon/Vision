@@ -57,7 +57,14 @@ An unsuccessful public capture writes its evidence and exits with status 1. The 
 
 The operators publish keyless endpoints. The host override applies to this capture command and permits Automata's public endpoint. [Allnodes PublicNode](https://ethereum.publicnode.com/) · [Automata 1RPC network table](https://docs.1rpc.io/using-the-web3-api/networks)
 
-For a static copy, run `python3 publish_report.py --output vision-site` with a new output directory. Serve all exported files together. The replay and its evidence atlas use relative links so the same export works under a project subpath. The build and comparison verification run offline. The published [v1.2 report](https://eaudoon.github.io/Vision/v1.2/) and [original download](https://eaudoon.github.io/Vision/vision-balancer-vault-review.json) remain available.
+For a static copy of the bundled comparison, run `python3 publish_report.py --output vision-site` with a new output directory. To give a reviewer the comparison from your saved capture, use the same capture for export and verification.
+
+```sh
+python3 publish_report.py --capture capture.json --output review-site
+python3 replay_compare.py --capture capture.json --verify review-site/packet.json
+```
+
+Serve all exported files together. For independent verification, give the reviewer the original capture separately. The static directory contains the derived packet, dashboard, atlas and license. An invalid capture leaves the output unwritten, and an existing output directory is preserved. The dashboard and atlas use relative links under a project subpath. Export and verification both run offline. The published [v1.2 report](https://eaudoon.github.io/Vision/v1.2/) and [original download](https://eaudoon.github.io/Vision/vision-balancer-vault-review.json) remain available.
 
 ### v1.2 provider comparison
 
