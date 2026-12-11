@@ -5,6 +5,7 @@ import json
 import sys
 import unicodedata
 
+from file_output import write_new
 from watch_cases import read_packet
 from watch_compare import compare
 
@@ -170,6 +171,7 @@ def main(argv=None):
     parser.add_argument("right", metavar="RIGHT.json", help="Second case export")
     parser.add_argument("--format", choices=("text", "json", "html"), default="text",
                         help="Text summary, machine-readable differences, or self-contained HTML")
+    parser.add_argument("-o", "--output", metavar="NEW_FILE", help="Save the report to a new file")
     args = parser.parse_args(argv)
     packets = []
     for side, path in (("Left", args.left), ("Right", args.right)):
@@ -187,7 +189,15 @@ def main(argv=None):
             rendered = render_text(result)
     except (ValueError, RecursionError):
         parser.exit(1, "Unable to compare the verified packets.\n")
-    sys.stdout.write(rendered)
+    if args.output is None:
+        sys.stdout.write(rendered)
+    else:
+        try:
+            write_new(args.output, rendered.encode("utf-8"))
+        except FileExistsError:
+            parser.exit(1, "Output already exists. Choose a new filename.\n")
+        except OSError as error:
+            parser.exit(1, f"Unable to write the comparison report: {error.strerror}.\n")
     return 0
 
 

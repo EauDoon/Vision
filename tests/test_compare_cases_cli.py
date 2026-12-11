@@ -41,9 +41,50 @@ class ComparisonCommand(unittest.TestCase):
         # database prevents a hidden dependency on the exporter's workspace.
         server.db.unlink()
 
-    def compare(self, left, right, mode="json"):
+    def compare(self, left, right, mode="json", *options):
         return subprocess.run([sys.executable, str(ROOT / "compare_cases.py"), str(left), str(right),
-                               "--format", mode], cwd=self.folder, capture_output=True, text=True, timeout=10)
+                               "--format", mode, *options], cwd=self.folder, capture_output=True, text=True, timeout=10)
+
+    def test_named_output_matches_stdout_and_refuses_to_replace_a_report(self):
+        for mode in ("text", "json", "html"):
+            with self.subTest(mode=mode):
+                expected = self.compare(self.before, self.after, mode)
+                self.assertEqual(expected.returncode, 0, expected.stderr)
+                target = self.folder / f"saved comparison.{mode}"
+                saved = self.compare(self.before, self.after, mode, "-o", target)
+                self.assertEqual(saved.returncode, 0, saved.stderr)
+                self.assertEqual(saved.stdout, "")
+                self.assertEqual(target.read_bytes(), expected.stdout.encode("utf-8"))
+                refused = self.compare(self.after, self.before, mode, "--output", target)
+                self.assertEqual(refused.returncode, 1)
+                self.assertIn("already exists", refused.stderr)
+                self.assertEqual(refused.stdout, "")
+                self.assertEqual(target.read_bytes(), expected.stdout.encode("utf-8"))
+
+    def test_failed_comparison_leaves_recipient_files_intact(self):
+        invalid = self.folder / "incomplete-case.json"
+        invalid.write_text("{}")
+        target = self.folder / "unwritten.html"
+        failed = self.compare(self.before, invalid, "html", "-o", target)
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("Right input failed", failed.stderr)
+        self.assertEqual(failed.stdout, "")
+        self.assertFalse(target.exists())
+
+        original = self.before.read_bytes()
+        source = self.folder / "recipient-copy.json"
+        source.write_bytes(original)
+        for right, message in ((invalid, "Right input failed"), (self.after, "already exists")):
+            result = self.compare(source, right, "html", "-o", source)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(message, result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(source.read_bytes(), original)
+
+        missing = self.compare(self.before, self.after, "text", "-o", self.folder / "absent" / "report.txt")
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("Unable to write", missing.stderr)
+        self.assertEqual(missing.stdout, "")
 
     def test_json_report_matches_genuine_saved_exports_in_both_directions(self):
         run = self.compare(self.before, self.after)
