@@ -54,9 +54,8 @@ def exercise_watch(page, expect, base, root):
     expect(page.locator("#handoff-example")).to_contain_text("vision-investigation-" + str(case["id"]) + ".json")
     with tempfile.TemporaryDirectory() as temp:
         output = Path(temp) / "comparison.html"
-        with output.open("wb") as report:
-            subprocess.run([sys.executable, str(root / "compare_cases.py"), str(earlier), str(path),
-                            "--format", "html"], stdout=report, check=True)
+        subprocess.run([sys.executable, str(root / "compare_cases.py"), str(earlier), str(path),
+                        "--format", "html", "--output", str(output)], check=True)
         incident = Path(temp) / "incident.json"
         intake = Path(temp) / "intake.html"
         tool = str(root / "incident_handoff.py")
