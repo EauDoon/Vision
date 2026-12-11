@@ -8,11 +8,11 @@ In **Watch investigations**, open a case and choose **Download case packet**. Sa
 
 ```sh
 python3 compare_cases.py earlier.json later.json
-python3 compare_cases.py earlier.json later.json --format json > changes.json
-python3 compare_cases.py earlier.json later.json --format html > review.html
+python3 compare_cases.py earlier.json later.json --format json -o changes.json
+python3 compare_cases.py earlier.json later.json --format html -o review.html
 ```
 
-Use a new destination filename for each redirected report. The shell opens that file before running the command. The HTML opens directly in a browser, prints without a server, and includes case notes from the compared history. It works with JavaScript and network access disabled.
+With `-o` or `--output`, Vision saves the completed report to a new file. An occupied filename produces an error and preserves the existing file. Omit `-o` to print the report to standard output. The HTML opens directly in a browser, prints without a server, and includes case notes from the compared history. It works with JavaScript and network access disabled.
 
 Each input must pass the same evidence verification as `python3 watch_cases.py --verify FILE`. The command reports which input failed and exits with status 1 before writing a comparison. It accepts files up to 16 MiB each. Valid differing or incompatible inputs produce an ordinary comparison and exit with status 0. Automation can read the JSON `relationship` field.
 
