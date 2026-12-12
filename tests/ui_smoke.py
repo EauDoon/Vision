@@ -282,25 +282,32 @@ def exercise_capture_time(page, expect, base, app_root):
     with tempfile.TemporaryDirectory() as folder:
         source = Path(folder) / "capture.json"
         capture = json.loads((app_root / "fixtures/balancer-vault/provider-capture.json").read_bytes())
-        capture["captured_at"] = "20261120T081754Z"
-        source.write_text(json.dumps(capture), encoding="utf-8")
-        data = subprocess.check_output([sys.executable, str(app_root / "replay_compare.py"), "--capture", str(source)])
         url = "**/replay/packet.json"
-        page.route(url, lambda route: route.fulfill(body=data, content_type="application/json"))
-        page.goto(base + "/replay/")
-        expect(page.locator("#captured-at")).to_have_text("2026-11-20 08:17:54 UTC")
-        expect(page.locator("#results details.observation")).to_have_count(9)
-        with page.expect_download() as event:
-            page.locator("#download-packet").click()
-        assert Path(event.value.path()).read_bytes() == data
-        page.unroute(url)
+        for stamp, clock in (("20261120T081754Z", "08:17:54"), ("20261120T0818Z", "08:18:00"),
+                             ("2026-11-20T0818+0000", "08:18:00"), ("20261120T09Z", "09:00:00")):
+            capture["captured_at"] = stamp
+            source.write_text(json.dumps(capture), encoding="utf-8")
+            data = subprocess.check_output([sys.executable, str(app_root / "replay_compare.py"), "--capture", str(source)])
+            page.route(url, lambda route: route.fulfill(body=data, content_type="application/json"))
+            try:
+                page.goto(base + "/replay/")
+                expect(page.locator("#captured-at")).to_have_text(f"2026-11-20 {clock} UTC")
+                expect(page.locator("#results details.observation")).to_have_count(9)
+                with page.expect_download() as event:
+                    page.locator("#download-packet").click()
+                assert Path(event.value.path()).read_bytes() == data
+            finally:
+                page.unroute(url)
         invalid = json.loads(data)
-        invalid["capture"]["captured_at"] = "20260230T081754Z"
-        page.route(url, lambda route: route.fulfill(json=invalid))
-        page.reload()
-        expect(page.locator("#load-status")).to_contain_text("no valid capture time")
-        expect(page.locator("#report")).to_be_hidden()
-        page.unroute(url)
+        for stamp in ("20260230T081754Z", "20261120T0818:00Z", "20261120T09"):
+            invalid["capture"]["captured_at"] = stamp
+            page.route(url, lambda route: route.fulfill(json=invalid))
+            try:
+                page.reload()
+                expect(page.locator("#load-status")).to_contain_text("no valid capture time")
+                expect(page.locator("#report")).to_be_hidden()
+            finally:
+                page.unroute(url)
 
 
 def exercise_attempt_summary(page, expect, base, app_root):
