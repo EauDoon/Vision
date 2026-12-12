@@ -505,9 +505,14 @@ async function loadPacket() {
 for (const key of viewKeys) byId(key + '-filter').addEventListener('change', saveView);
 byId('show-diagnostics').addEventListener('change', () => { setSourceOptions(); renderMatrix(); saveView(); });
 window.addEventListener('popstate', () => {
+  if (!packet) {
+    // Back and Forward can change the shared filters before the report is ready.
+    updateAtlasLink(new URLSearchParams(location.search));
+    return;
+  }
   // Section links also fire popstate. The address can lag the active filters
   // after a failed history write, so only a changed query should restore them.
-  if (!packet || location.search === viewSearch) return;
+  if (location.search === viewSearch) return;
   restoreView();
   renderMatrix();
   byId('view-link-unavailable').hidden = true;
