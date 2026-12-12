@@ -68,7 +68,7 @@ function updateAtlasLink(query) {
   for (const key of [...viewKeys, 'diagnostics', 'packet_sha256']) {
     for (const value of query.getAll(key)) view.append(key, value);
   }
-  if (view.size && !view.has('packet_sha256')) view.set('packet_sha256', packet.sha256);
+  if (view.size && packet && !view.has('packet_sha256')) view.set('packet_sha256', packet.sha256);
   document.querySelector('nav a[href^="./atlas.html"]').href = './atlas.html' + (view.size ? '?' + view : '');
 }
 
@@ -477,6 +477,8 @@ async function loadPacket() {
   byId('report').hidden = true;
   byId('capture').hidden = true;
   status.textContent = 'Loading the reviewer packet…';
+  // The atlas link is available even while the packet is pending or unavailable.
+  updateAtlasLink(new URLSearchParams(location.search));
   const initialHash = location.hash;
   const initialScroll = window.scrollY;
   const initialFocus = document.activeElement;
