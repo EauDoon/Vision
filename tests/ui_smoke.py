@@ -503,6 +503,27 @@ def exercise_saved_selections(page, expect, base):
     expect(page.locator("#retry-packet")).to_be_visible()
     visit_atlas()
     assert digest in page.url and download() == selected
+
+    # Back can restore a different selection while the packet is still loading.
+    # Both selections have one comparison, but only the fixture is a verified zero.
+    fixture_url = page.url
+    page.locator('nav a[href="#packet"]').click()
+    page.select_option("#state-filter", "")
+    page.select_option("#source-filter", "publicnode")
+    expect(cards).to_have_count(1)
+    assert download() != selected
+    page.get_by_role("link", name="Evidence atlas").click()
+    pending = []
+    page.route("**/replay/packet.json", lambda route: pending.append(route), times=1)
+    with page.expect_request("**/replay/packet.json"):
+        page.go_back()
+    page.go_back()
+    expect(page).to_have_url(fixture_url)
+    pending[0].fulfill(status=503)
+    expect(page.locator("#retry-packet")).to_be_visible()
+    visit_atlas()
+    assert download() == selected
+
     conflict = page.locator("#filter-conflict")
     for query in (
         "block=17034869&source=publicnode&source=fixture",
