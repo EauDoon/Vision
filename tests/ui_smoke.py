@@ -378,6 +378,44 @@ def exercise_saved_selections(page, expect, base):
     assert current["filters"] == empty[0]["filters"] and len(current["comparisons"]) == 1
     assert current["packet_sha256"] == json.loads(newer)["sha256"] and current["packet_sha256"] in page.url
     assert page.url.endswith("#observations")
+
+    # If this browser cannot save the new address, following a section link
+    # must not silently reapply the old packet query and replace the download.
+    page.goto(shared)
+    expect(warning).to_be_visible()
+    page.evaluate("""() => {
+      const original = history.replaceState;
+      history.replaceState = () => { throw new DOMException("Unavailable", "SecurityError"); };
+      window.restoreHistory = () => { history.replaceState = original; };
+    }""")
+    page.locator("#apply-shared-filters").click()
+    notice = page.locator("#view-link-unavailable")
+    expect(notice).to_be_visible()
+    expect(cards).to_have_count(1)
+    for anchor in ("packet", "observations"):
+        page.locator(f'nav a[href="#{anchor}"]').click()
+        assert page.url.endswith("#" + anchor)
+        expect(cards).to_have_count(1)
+        expect(warning).to_be_hidden()
+        expect(notice).to_be_visible()
+        assert json.loads(download()) == current
+    page.go_back()
+    expect(cards).to_have_count(1)
+    expect(notice).to_be_visible()
+    page.go_forward()
+    page.evaluate("window.restoreHistory()")
+    page.locator("#state-filter").select_option("")
+    expect(notice).to_be_hidden()
+    assert current["packet_sha256"] in page.url
+    # Back now crosses packet queries. The mismatch warning must return.
+    page.go_back()
+    expect(warning).to_be_visible()
+    expect(cards).to_have_count(9)
+    page.go_forward()
+    expect(warning).to_be_hidden()
+    expect(cards).to_have_count(3)
+    assert download("#download-packet") == newer
+
     page.goto(shared.replace("source=publicnode", "source=missing"))
     expect(warning).to_be_visible()
     expect(page.locator("#filters-unavailable")).to_be_visible()
