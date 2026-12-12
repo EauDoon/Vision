@@ -185,10 +185,16 @@ function witnessView(observation) {
     section.append(element('p', 'Witness unavailable.'));
     return section;
   }
+  // The importer records a request before it has a reply. A returned empty
+  // log list has a count of zero, while a missing list has no count.
+  const receipts = Array.isArray(witness.receipts) ? witness.receipts : null;
+  const withLogs = receipts?.filter(receipt => summaryCount(receipt?.log_count) !== null);
   section.append(fields([
     ['Sender filter count', witness.filter_counts?.sender], ['Recipient filter count', witness.filter_counts?.recipient],
-    ['Finalized height', witness.finalized_height], ['Final block header', witness.end_block_hash],
-    ['Receipt witnesses', Array.isArray(witness.receipts) ? witness.receipts.length : null]
+    ['Requested block height', observation.block_number], ['Finalized height', witness.finalized_height],
+    ['Initial header height', witness.requested_block_number], ['Final header height', witness.end_block_number],
+    ['Final block header', witness.end_block_hash],
+    ['Receipt requests', receipts?.length], ['Receipts with log lists', withLogs?.length]
   ]), disclosure('Witness JSON', element('pre', JSON.stringify(witness, null, 2))));
   return section;
 }

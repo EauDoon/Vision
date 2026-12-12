@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+The replay dashboard shows both header heights and separates receipt requests from receipts with returned log lists.
+
 The Evidence atlas now keeps the selected replay comparisons when you return to the report.
 
 The replay dashboard opens captures with compact UTC times that omit seconds or specify only the hour.
