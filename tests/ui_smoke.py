@@ -325,6 +325,40 @@ def exercise_saved_selections(page, expect, base):
         assert summary["filters"] == {"block": "", "source": source, "state": decision, "diagnostics": False}
         empty.append(summary)
 
+    # On this block a fixture zero and an unavailable public observation have
+    # different meanings. Reordering the same link must never choose between them.
+    digest = empty[0]["packet_sha256"]
+    original = download("#download-packet")
+    conflict = page.locator("#filter-conflict")
+    for query in (
+        "block=17034869&source=publicnode&source=fixture",
+        "block=17034869&source=fixture&source=publicnode&packet_sha256=" + digest,
+        "state=matched&state=unavailable",
+        "block=17034869&block=17034870",
+        "diagnostics=1&diagnostics=0&packet_sha256=" + "0" * 64,
+    ):
+        page.goto(base + "/replay/?" + query + "#observations")
+        expect(conflict).to_be_visible()
+        expect(page.locator("#apply-shared-filters")).to_be_hidden()
+        expect(cards).to_have_count(9)
+        summary = json.loads(download())
+        assert summary["filters"] == {"block": "", "source": "", "state": "", "diagnostics": False}
+        assert len(summary["comparisons"]) == 9 and download("#download-packet") == original
+    expect(page.locator("#packet-mismatch")).to_be_visible()
+    page.select_option("#block-filter", "17034869")
+    expect(conflict).to_be_hidden()
+    expect(page.locator("#packet-mismatch")).to_be_hidden()
+    for source, decision, count in (("fixture", "verified_zero", 0), ("publicnode", "unavailable", None)):
+        page.select_option("#source-filter", source)
+        assert digest in page.url and page.url.endswith("#observations")
+        page.reload()
+        expect(cards).to_have_count(1)
+        row, = json.loads(download())["comparisons"]
+        assert (row["source"], row["decision"], row["observed_count"]) == (source, decision, count)
+    page.goto(base + "/replay/?source=fixture&source=fixture&block=17034869")
+    expect(cards).to_have_count(1)
+    expect(conflict).to_be_hidden()
+
     page.goto(base + "/replay/?source=diagnostic&diagnostics=1")
     expect(cards).to_have_count(3)
     diagnostic = json.loads(download())
