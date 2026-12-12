@@ -32,8 +32,12 @@ def exercise_watch(page, expect, base, root):
     page.locator("#alerts summary").first.click()
     page.get_by_role("button", name="Attach to selected case", exact=False).click()
     expect(page.locator("#case-meta")).to_contain_text("2 linked alert")
+    # The case count updates before the remaining lists finish refreshing.
+    expect(page.locator("#workspace")).not_to_have_attribute("aria-busy", "true")
     page.locator("#seek-start").fill("1100007")
     page.locator("#seek-end").fill("1100007")
+    expect(page.locator("#seek-start")).to_have_value("1100007")
+    expect(page.locator("#seek-end")).to_have_value("1100007")
     page.get_by_role("button", name="Replay saved blocks").click()
     expect(page.locator("#replay-output")).to_contain_text("1 of 1 blocks observed · 0 saved events")
     page.locator("#case-note").fill("Verified both incoming fixture records.")
