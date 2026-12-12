@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+The Evidence atlas opens the selected report section even when the replay packet loads after the rest of the page.
+
 The replay dashboard shows both header heights and separates receipt requests from receipts with returned log lists.
 
 The Evidence atlas now keeps the selected replay comparisons when you return to the report.
