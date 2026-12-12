@@ -330,6 +330,47 @@ def exercise_attempt_summary(page, expect, base, app_root):
         page.unroute(url)
 
 
+def exercise_transfer_directions(page, expect, base, app_root):
+    """An incomplete observation can retain rows unrelated to the Vault."""
+    sys.path.insert(0, str(app_root))
+    try:
+        from test_replay_compare import FIRST, observed
+        from transfer_review import build_packet, VAULT
+    finally:
+        sys.path.pop(0)
+    first = next(b for b in build_packet()["blocks"] if b["block_number"] == FIRST)
+    a, b = "0x" + "3a" * 20, "0x" + "4b" * 20
+    endpoints = [(a, b), (VAULT, b), (a, VAULT), (VAULT, VAULT), ("", b)]
+    rows = [dict(first["expected"]["rows"][0], log_index=i, from_address=sender, to_address=recipient)
+            for i, (sender, recipient) in enumerate(endpoints)]
+    capture = json.loads((app_root / "fixtures/balancer-vault/provider-capture.json").read_bytes())
+    next(p for p in capture["providers"] if p["id"] == "publicnode")["blocks"][0] = observed(first, rows=rows)
+    with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder) / "capture.json"
+        source.write_text(json.dumps(capture), encoding="utf-8")
+        data = subprocess.check_output([sys.executable, str(app_root / "replay_compare.py"), "--capture", str(source)])
+    url = "**/replay/packet.json"
+    page.route(url, lambda route: route.fulfill(body=data, content_type="application/json"))
+    try:
+        page.goto(base + f"/replay/?source=publicnode&block={FIRST}")
+        card = page.locator("#results .observation")
+        expect(card).to_have_attribute("data-state", "incomplete")
+        card.locator(":scope > summary").click()
+        expect(card.locator(".issue-list")).to_contain_text("does not involve the scoped Vault")
+        events = card.locator(".side-grid .side").last.locator(".event")
+        directions = ("outside Vault scope", "out", "in", "self-transfer", "direction unavailable")
+        expect(events).to_have_count(len(directions))
+        for i, direction in enumerate(directions):
+            expect(events.nth(i).locator("strong")).to_have_text(re.compile(" " + direction + "$"))
+        expect(events.first).to_contain_text(a)
+        expect(events.first).to_contain_text(b)
+        with page.expect_download() as event:
+            page.locator("#download-packet").click()
+        assert Path(event.value.path()).read_bytes() == data
+    finally:
+        page.unroute(url)
+
+
 def exercise_incomplete_selections(page, expect, base, app_root):
     """An incomplete capture can contain count evidence that is not a row count."""
     capture = json.loads((app_root / "fixtures/balancer-vault/provider-capture.json").read_bytes())
@@ -851,6 +892,7 @@ def main():
                     exercise_replay_dashboard(page, expect, base, args.app_root, destination)
                     exercise_capture_time(page, expect, base, args.app_root)
                     exercise_attempt_summary(page, expect, base, args.app_root)
+                    exercise_transfer_directions(page, expect, base, args.app_root)
                     exercise_incomplete_selections(page, expect, base, args.app_root)
                     exercise_saved_selections(page, expect, base)
                     exercise_atlas_and_matrix(page, expect, base)

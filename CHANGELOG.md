@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+The replay dashboard no longer labels an unrelated transfer as outgoing when an incomplete observation includes a row outside the Vault.
+
 The capture summary now distinguishes confirmed provider attempts from unknown attempt status, matching the individual comparison cards.
 
 A saved comparison now reopens when the packet contains an unreadable count. The original observation stays in the full packet.
