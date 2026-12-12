@@ -68,6 +68,15 @@ function restoreView() {
   const digests = query.getAll('packet_sha256');
   const mismatch = digests.length > 0 && (digests.length !== 1 || digests[0] !== packet.sha256);
   byId('packet-mismatch').hidden = !mismatch;
+  const conflict = [...viewKeys, 'diagnostics'].some(key => new Set(query.getAll(key)).size > 1);
+  byId('filter-conflict').hidden = !conflict;
+  if (conflict) {
+    // A shared view has one value per control. Parameter order cannot choose the evidence.
+    byId('apply-shared-filters').hidden = true;
+    byId('filters-unavailable').hidden = true;
+    applyQuery(new URLSearchParams());
+    return;
+  }
   // Old links without a digest still describe a view on the current packet.
   if (mismatch) {
     const filters = {block: query.get('block') || '', source: query.get('source') || '',
@@ -92,6 +101,7 @@ function applyQuery(query) {
 function saveView() {
   const url = new URL(location.href);
   byId('packet-mismatch').hidden = true;
+  byId('filter-conflict').hidden = true;
   url.searchParams.set('packet_sha256', packet.sha256);
   for (const key of viewKeys) {
     const value = byId(key + '-filter').value;
