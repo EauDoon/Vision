@@ -69,23 +69,16 @@ function restoreView() {
   const mismatch = digests.length > 0 && (digests.length !== 1 || digests[0] !== packet.sha256);
   byId('packet-mismatch').hidden = !mismatch;
   const conflict = [...viewKeys, 'diagnostics'].some(key => new Set(query.getAll(key)).size > 1);
+  const diagnostics = query.get('diagnostics');
+  const available = [null, '', '0', '1'].includes(diagnostics) && filtersAvailable({
+    block: query.get('block') || '', source: query.get('source') || '',
+    state: query.get('state') || '', diagnostics: diagnostics === '1'
+  });
+  // Never silently widen a selection by dropping just the unavailable filter.
   byId('filter-conflict').hidden = !conflict;
-  if (conflict) {
-    // A shared view has one value per control. Parameter order cannot choose the evidence.
-    byId('apply-shared-filters').hidden = true;
-    byId('filters-unavailable').hidden = true;
-    applyQuery(new URLSearchParams());
-    return;
-  }
-  // Old links without a digest still describe a view on the current packet.
-  if (mismatch) {
-    const filters = {block: query.get('block') || '', source: query.get('source') || '',
-      state: query.get('state') || '', diagnostics: query.get('diagnostics') === '1'};
-    const available = filtersAvailable(filters);
-    byId('apply-shared-filters').hidden = !available;
-    byId('filters-unavailable').hidden = available;
-    applyQuery(new URLSearchParams());
-  } else applyQuery(query);
+  byId('filters-unavailable').hidden = conflict || available;
+  byId('apply-shared-filters').hidden = !mismatch || conflict || !available;
+  applyQuery(mismatch || conflict || !available ? new URLSearchParams() : query);
 }
 
 function applyQuery(query) {
@@ -102,6 +95,7 @@ function saveView() {
   const url = new URL(location.href);
   byId('packet-mismatch').hidden = true;
   byId('filter-conflict').hidden = true;
+  byId('filters-unavailable').hidden = true;
   url.searchParams.set('packet_sha256', packet.sha256);
   for (const key of viewKeys) {
     const value = byId(key + '-filter').value;

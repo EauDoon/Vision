@@ -359,6 +359,30 @@ def exercise_saved_selections(page, expect, base):
     expect(cards).to_have_count(1)
     expect(conflict).to_be_hidden()
 
+    # Dropping a missing source alone would label a fixture zero as the result.
+    unavailable = page.locator("#filters-unavailable")
+    for query in (
+        "block=17034869&source=missing&state=verified_zero",
+        "block=17034869&source=diagnostic&packet_sha256=" + digest,
+        "block=123&source=fixture",
+        "state=retired&source=publicnode",
+        "source=fixture&diagnostics=unknown",
+    ):
+        page.goto(base + "/replay/?" + query)
+        expect(unavailable).to_be_visible()
+        expect(page.locator("#packet-mismatch")).to_be_hidden()
+        expect(page.locator("#apply-shared-filters")).to_be_hidden()
+        expect(cards).to_have_count(9)
+        summary = json.loads(download())
+        assert summary["filters"] == {"block": "", "source": "", "state": "", "diagnostics": False}
+        assert len(summary["comparisons"]) == 9 and download("#download-packet") == original
+    page.select_option("#source-filter", "fixture")
+    expect(unavailable).to_be_hidden()
+    assert "diagnostics=" not in page.url and digest in page.url
+    page.reload()
+    expect(cards).to_have_count(3)
+    expect(unavailable).to_be_hidden()
+
     page.goto(base + "/replay/?source=diagnostic&diagnostics=1")
     expect(cards).to_have_count(3)
     diagnostic = json.loads(download())
