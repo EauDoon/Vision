@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+A saved comparison now reopens when the packet contains an unreadable count. The original observation stays in the full packet.
+
 Recipients can reopen a saved replay selection, including an empty result, on a dashboard with the same packet. Vision checks the filters and matching rows before replacing the current view.
 
 The replay dashboard displays compact UTC timestamps such as 20261120T081754Z and preserves the exact original packet for download.
