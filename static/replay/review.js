@@ -62,9 +62,20 @@ function setSourceOptions() {
 // The URL describes only the view. Never use its values to fetch data.
 const viewKeys = ['block', 'source', 'state'];
 let viewSearch;
+function updateAtlasLink(query) {
+  // Keep repeated filter values so returning cannot hide a conflict.
+  const view = new URLSearchParams();
+  for (const key of [...viewKeys, 'diagnostics', 'packet_sha256']) {
+    for (const value of query.getAll(key)) view.append(key, value);
+  }
+  if (view.size && !view.has('packet_sha256')) view.set('packet_sha256', packet.sha256);
+  document.querySelector('nav a[href^="./atlas.html"]').href = './atlas.html' + (view.size ? '?' + view : '');
+}
+
 function restoreView() {
   viewSearch = location.search;
   const query = new URLSearchParams(viewSearch);
+  updateAtlasLink(query);
   const digests = query.getAll('packet_sha256');
   const mismatch = digests.length > 0 && (digests.length !== 1 || digests[0] !== packet.sha256);
   byId('packet-mismatch').hidden = !mismatch;
@@ -104,6 +115,7 @@ function saveView() {
   }
   if (byId('show-diagnostics').checked) url.searchParams.set('diagnostics', '1');
   else url.searchParams.delete('diagnostics');
+  updateAtlasLink(url.searchParams);
   const notice = byId('view-link-unavailable');
   try {
     history.replaceState(history.state, '', url);

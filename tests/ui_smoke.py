@@ -438,6 +438,15 @@ def exercise_saved_selections(page, expect, base):
             "name": "selected.json", "mimeType": "application/json", "buffer": json.dumps(record).encode()
         })
 
+    def visit_atlas():
+        page.get_by_role("link", name="Evidence atlas").click()
+        page.get_by_label("Inspect", exact=True).select_option("verify")
+        page.reload()
+        expect(page.get_by_label("Inspect", exact=True)).to_have_value("verify")
+        page.get_by_role("link", name="Replay comparisons").click()
+        expect(page.locator("#report")).to_be_visible()
+        assert "node=" not in page.url and page.url.endswith("#observations")
+
     status = page.locator("#selection-status")
     cards = page.locator("#results .observation")
     empty = []
@@ -453,6 +462,14 @@ def exercise_saved_selections(page, expect, base):
     # different meanings. Reordering the same link must never choose between them.
     digest = empty[0]["packet_sha256"]
     original = download("#download-packet")
+    visit_atlas()
+    assert digest in page.url and json.loads(download()) == empty[-1]
+    page.select_option("#state-filter", "verified_zero")
+    page.select_option("#block-filter", "17034869")
+    selected = download()
+    assert len(json.loads(selected)["comparisons"]) == 1
+    visit_atlas()
+    assert download() == selected
     conflict = page.locator("#filter-conflict")
     for query in (
         "block=17034869&source=publicnode&source=fixture",
