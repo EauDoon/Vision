@@ -420,9 +420,11 @@ function renderPacket(data, bytes, raw) {
   byId('captured-at').textContent = instant.toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, ' UTC');
   const publicBlocks = packet.sources.filter(source => source.kind === 'public_capture').flatMap(source => source.blocks);
   const complete = publicBlocks.filter(block => ['matched', 'verified_zero', 'disagreement'].includes(block.decision));
-  const attempted = publicBlocks.filter(block => block.observed?.attempted);
+  const attempted = publicBlocks.filter(block => block.observed?.attempted === true);
+  const unknown = publicBlocks.filter(block => typeof block.observed?.attempted !== 'boolean').length;
   byId('capture-summary').textContent = complete.length + ' of ' + publicBlocks.length +
-    ' provider comparisons completed. ' + attempted.length + ' attempted during this capture.';
+    ' provider comparisons completed. ' + attempted.length + ' attempted during this capture.' +
+    (unknown ? ' Attempt status unknown for ' + unknown + '.' : '');
   byId('block-filter').replaceChildren(sourceOption('All blocks', ''),
     ...packet.scope.blocks.map(number => sourceOption(number.toLocaleString('en-US'), String(number))));
   byId('state-filter').replaceChildren(sourceOption('All decisions', ''),
