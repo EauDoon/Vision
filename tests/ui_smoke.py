@@ -303,6 +303,55 @@ def exercise_capture_time(page, expect, base, app_root):
         page.unroute(url)
 
 
+def exercise_incomplete_selections(page, expect, base, app_root):
+    """An incomplete capture can contain count evidence that is not a row count."""
+    capture = json.loads((app_root / "fixtures/balancer-vault/provider-capture.json").read_bytes())
+    counts = [{"value": 2}, 0, 2]
+    for block, count in zip(capture["providers"][0]["blocks"], counts):
+        block["count"] = count
+    with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder) / "capture.json"
+        source.write_text(json.dumps(capture), encoding="utf-8")
+        packet = subprocess.check_output([sys.executable, str(app_root / "replay_compare.py"), "--capture", str(source)])
+    url = "**/replay/packet.json"
+    page.route(url, lambda route: route.fulfill(body=packet, content_type="application/json"))
+
+    def reopen(data):
+        page.locator("#open-selection").set_input_files({
+            "name": "selection.json", "mimeType": "application/json", "buffer": data
+        })
+
+    try:
+        page.goto(base + "/replay/?source=publicnode")
+        expect(page.locator("#results .observation")).to_have_count(3)
+        expect(page.locator(".summary-counts").first).to_contain_text("Observed unavailable")
+        with page.expect_download() as event:
+            page.locator("#download-selection").click()
+        raw = Path(event.value.path()).read_bytes()
+        rows = json.loads(raw)["comparisons"]
+        assert [row["observed_count"] for row in rows] == [None, 0, 2]
+        assert all(row["decision"] == "incomplete" for row in rows)
+        page.locator("#reset-filters").click()
+        reopen(raw)
+        status = page.locator("#selection-status")
+        expect(status).to_contain_text("Selection restored. 3 comparisons")
+        expect(page.locator("#source-filter")).to_have_value("publicnode")
+        legacy = json.loads(raw)
+        legacy["comparisons"][0]["observed_count"] = counts[0]
+        page.locator("#reset-filters").click()
+        reopen(json.dumps(legacy).encode())
+        expect(status).to_contain_text("Selection restored. 3 comparisons")
+        legacy["comparisons"][0]["observed_count"] = {"value": 3}
+        reopen(json.dumps(legacy).encode())
+        expect(status).to_contain_text("do not match")
+        expect(page.locator("#source-filter")).to_have_value("publicnode")
+        with page.expect_download() as event:
+            page.locator("#download-packet").click()
+        assert Path(event.value.path()).read_bytes() == packet
+    finally:
+        page.unroute(url)
+
+
 def exercise_saved_selections(page, expect, base):
     def download(selector="#download-selection"):
         with page.expect_download() as event:
@@ -774,6 +823,7 @@ def main():
                     assert index, "Empty indexed-evidence export"
                     exercise_replay_dashboard(page, expect, base, args.app_root, destination)
                     exercise_capture_time(page, expect, base, args.app_root)
+                    exercise_incomplete_selections(page, expect, base, args.app_root)
                     exercise_saved_selections(page, expect, base)
                     exercise_atlas_and_matrix(page, expect, base)
                     exercise_atlas_touch(browser, base)
