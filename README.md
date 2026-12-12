@@ -31,6 +31,8 @@ Choose **Watch investigations → Fictional sample**. Collect one window, then r
 
 The [local dashboard](http://127.0.0.1:8765/replay/) compares archived Ethereum receipts, a constructed importer replay and dated provider observations for three pinned blocks. For the Vault, the archive found two matching logs in block 22,431,084, two in 17,034,870 and none in 17,034,869. A missing observation is not a zero. Pick a cell to inspect the underlying evidence.
 
+To share a filtered view, choose **Download visible comparison summaries**. The selection includes the block, source, decision and diagnostic setting even when there are no matches. In the dashboard for the same packet, choose **Open saved selection**. Vision checks every matching row before restoring the filters. Earlier summaries without filters remain readable as JSON but cannot restore a view. The complete reviewer packet stays unchanged.
+
 Export and verify the reviewer packet against the bundled archive:
 
 ```bash

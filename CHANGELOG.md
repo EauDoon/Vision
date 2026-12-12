@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Recipients can reopen a saved replay selection, including an empty result, on a dashboard with the same packet. Vision checks the filters and matching rows before replacing the current view.
+
 The replay dashboard displays compact UTC timestamps such as 20261120T081754Z and preserves the exact original packet for download.
 
 The static replay exporter accepts `--capture FILE`. Reviewers can open the dashboard for that observation and verify its downloaded packet with the same capture. [Static export commands](docs/OPERATIONS.md#v13-capture-and-comparison).

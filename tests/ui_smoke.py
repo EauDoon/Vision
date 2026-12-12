@@ -247,6 +247,10 @@ def exercise_replay_dashboard(page, expect, base, app_root, screenshot_dir):
     expect(cards.first).to_have_attribute("data-state", "verified_zero")
     expect(page.locator("#view-link-unavailable")).to_be_visible()
     assert "source=" not in page.url
+    with page.expect_download() as selected:
+        page.locator("#download-selection").click()
+    assert json.loads(Path(selected.value.path()).read_bytes())["filters"] == {
+        "block": "17034869", "source": "fixture", "state": "", "diagnostics": False}
     page.evaluate("window.restoreHistory()")
     block.select_option("17034870")
     expect(cards.first).to_have_attribute("data-state", "matched")
@@ -297,6 +301,75 @@ def exercise_capture_time(page, expect, base, app_root):
         expect(page.locator("#load-status")).to_contain_text("no valid capture time")
         expect(page.locator("#report")).to_be_hidden()
         page.unroute(url)
+
+
+def exercise_saved_selections(page, expect, base):
+    def download(selector="#download-selection"):
+        with page.expect_download() as event:
+            page.locator(selector).click()
+        return Path(event.value.path()).read_bytes()
+
+    def choose(record):
+        page.locator("#open-selection").set_input_files({
+            "name": "selected.json", "mimeType": "application/json", "buffer": json.dumps(record).encode()
+        })
+
+    status = page.locator("#selection-status")
+    cards = page.locator("#results .observation")
+    empty = []
+    for source, decision in (("publicnode", "matched"), ("fixture", "unavailable")):
+        page.goto(base + "/replay/?source=" + source + "&state=" + decision)
+        expect(page.locator("#empty")).to_be_visible()
+        summary = json.loads(download())
+        assert summary["comparisons"] == []
+        assert summary["filters"] == {"block": "", "source": source, "state": decision, "diagnostics": False}
+        empty.append(summary)
+
+    page.goto(base + "/replay/?source=diagnostic&diagnostics=1")
+    expect(cards).to_have_count(3)
+    diagnostic = json.loads(download())
+    packet = download("#download-packet")
+    page.goto(base + "/replay/")
+    expect(cards).to_have_count(9)
+    choose(empty[0])
+    expect(status).to_contain_text("Selection restored")
+    expect(page.locator("#source-filter")).to_have_value("publicnode")
+    expect(page.locator("#state-filter")).to_have_value("matched")
+    expect(cards).to_have_count(0)
+    assert json.loads(download()) == empty[0]
+    choose(diagnostic)
+    expect(page.locator("#show-diagnostics")).to_be_checked()
+    expect(page.locator("#source-filter")).to_have_value("diagnostic")
+    expect(cards).to_have_count(3)
+    assert "diagnostics=1" in page.url
+    before = page.url
+    rows = diagnostic["comparisons"]
+    for bad, message in [
+        ({k: v for k, v in diagnostic.items() if k != "filters"}, "no saved filters"),
+        ({**diagnostic, "packet_sha256": "0" * 64}, "original packet"),
+        ({**diagnostic, "filters": {**diagnostic["filters"], "diagnostics": False}}, "unavailable"),
+        ({**diagnostic, "comparisons": rows[:-1]}, "do not match"),
+        ({**diagnostic, "comparisons": [rows[1], *rows[1:]]}, "do not match"),
+        ({**empty[1], "comparisons": rows}, "do not match"),
+    ]:
+        choose(bad)
+        expect(status).to_contain_text(message)
+        assert page.url == before and json.loads(download()) == diagnostic
+
+    # A slow read cannot overwrite a more recent explicit filter choice.
+    page.evaluate("""() => {
+      const read = File.prototype.text;
+      File.prototype.text = function () {
+        File.prototype.text = read;
+        return new Promise(resolve => { window.finishRead = () => resolve(read.call(this)); });
+      };
+    }""")
+    choose(empty[1])
+    expect(status).to_contain_text("Checking selection")
+    page.locator("#reset-filters").click()
+    page.evaluate("window.finishRead()")
+    expect(cards).to_have_count(9)
+    assert download("#download-packet") == packet
 
 
 def exercise_atlas_and_matrix(page, expect, base):
@@ -555,6 +628,7 @@ def main():
                     assert index, "Empty indexed-evidence export"
                     exercise_replay_dashboard(page, expect, base, args.app_root, destination)
                     exercise_capture_time(page, expect, base, args.app_root)
+                    exercise_saved_selections(page, expect, base)
                     exercise_atlas_and_matrix(page, expect, base)
                     exercise_atlas_touch(browser, base)
                     from watch_ui import exercise_watch
