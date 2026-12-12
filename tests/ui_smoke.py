@@ -612,10 +612,20 @@ def exercise_saved_selections(page, expect, base):
         newer = subprocess.check_output([sys.executable, str(ROOT / "replay_compare.py"), "--capture", str(source)])
     url = "**/replay/packet.json"
     page.route(url, lambda route: route.fulfill(body=newer, content_type="application/json"))
-    # Change documents first. Adding only a fragment cannot fetch the new packet.
+    # If the packet changes during an atlas visit, warn at the download itself.
+    download_warning = page.locator("#packet-download-warning")
+    expect(download_warning).to_be_hidden()
+    page.get_by_role("link", name="Evidence atlas").click()
+    page.get_by_role("link", name="Open the reviewer packet").click()
+    expect(page.locator("#download-packet")).to_be_in_viewport(ratio=1)
+    expect(download_warning).to_be_in_viewport(ratio=1)
+    assert download("#download-packet") == newer
+    download_warning.get_by_role("link").click()
+    warning = page.locator("#packet-mismatch")
+    expect(warning).to_be_in_viewport(ratio=1)
+    # Also check opening the original link in a new document.
     page.goto("about:blank")
     page.goto(shared + "#observations")
-    warning = page.locator("#packet-mismatch")
     expect(warning).to_be_visible()
     expect(cards).to_have_count(9)
     expect(page.locator("#source-filter")).to_have_value("")
@@ -624,6 +634,7 @@ def exercise_saved_selections(page, expect, base):
     expect(warning).to_be_visible()
     page.locator("#apply-shared-filters").click()
     expect(warning).to_be_hidden()
+    expect(download_warning).to_be_hidden()
     expect(cards).to_have_count(1)
     expect(cards.first).to_have_attribute("data-source", "publicnode")
     assert download("#download-packet") == newer
@@ -663,9 +674,11 @@ def exercise_saved_selections(page, expect, base):
     # Back now crosses packet queries. The mismatch warning must return.
     page.go_back()
     expect(warning).to_be_visible()
+    expect(download_warning).to_be_visible()
     expect(cards).to_have_count(9)
     page.go_forward()
     expect(warning).to_be_hidden()
+    expect(download_warning).to_be_hidden()
     expect(cards).to_have_count(3)
     assert download("#download-packet") == newer
 

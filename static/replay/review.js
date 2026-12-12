@@ -72,13 +72,18 @@ function updateAtlasLink(query) {
   document.querySelector('nav a[href^="./atlas.html"]').href = './atlas.html' + (view.size ? '?' + view : '');
 }
 
+function setPacketMismatch(mismatch) {
+  byId('packet-mismatch').hidden = !mismatch;
+  byId('packet-download-warning').hidden = !mismatch;
+}
+
 function restoreView() {
   viewSearch = location.search;
   const query = new URLSearchParams(viewSearch);
   updateAtlasLink(query);
   const digests = query.getAll('packet_sha256');
   const mismatch = digests.length > 0 && (digests.length !== 1 || digests[0] !== packet.sha256);
-  byId('packet-mismatch').hidden = !mismatch;
+  setPacketMismatch(mismatch);
   const conflict = [...viewKeys, 'diagnostics'].some(key => new Set(query.getAll(key)).size > 1);
   const diagnostics = query.get('diagnostics');
   const available = [null, '', '0', '1'].includes(diagnostics) && filtersAvailable({
@@ -104,7 +109,7 @@ function applyQuery(query) {
 
 function saveView() {
   const url = new URL(location.href);
-  byId('packet-mismatch').hidden = true;
+  setPacketMismatch(false);
   byId('filter-conflict').hidden = true;
   byId('filters-unavailable').hidden = true;
   url.searchParams.set('packet_sha256', packet.sha256);
