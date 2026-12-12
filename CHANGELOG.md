@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+The replay dashboard displays compact UTC timestamps such as 20261120T081754Z and preserves the exact original packet for download.
+
 The static replay exporter accepts `--capture FILE`. Reviewers can open the dashboard for that observation and verify its downloaded packet with the same capture. [Static export commands](docs/OPERATIONS.md#v13-capture-and-comparison).
 
 The offline case comparison accepts `-o FILE` to save a text, JSON or HTML report. It verifies both exports before saving and preserves any file already at the destination. [Compare two case exports](docs/CASE-COMPARISON.md).
