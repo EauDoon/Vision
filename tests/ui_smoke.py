@@ -384,6 +384,12 @@ def exercise_incomplete_selections(page, expect, base, app_root):
     counts = [{"value": 2}, 0, 2]
     for block, count in zip(capture["providers"][0]["blocks"], counts):
         block["count"] = count
+    first, second, third = capture["providers"][0]["blocks"]
+    first["witness"]["receipts"] = [{"log_count": None, "rows": None}]
+    second["witness"]["receipts"] = [{"log_count": 0, "rows": []}]
+    third["witness"]["receipts"] = None
+    third["witness"]["requested_block_number"] = third["block_number"]
+    third["witness"]["end_block_number"] = third["block_number"] + 1
     with tempfile.TemporaryDirectory() as folder:
         source = Path(folder) / "capture.json"
         source.write_text(json.dumps(capture), encoding="utf-8")
@@ -400,6 +406,17 @@ def exercise_incomplete_selections(page, expect, base, app_root):
         page.goto(base + "/replay/?source=publicnode")
         expect(page.locator("#results .observation")).to_have_count(3)
         expect(page.locator(".summary-counts").first).to_contain_text("Observed unavailable")
+        cards = page.locator("#results .observation")
+
+        def values(label):
+            return cards.locator("dt").filter(has_text=re.compile("^" + label + "$")).evaluate_all(
+                "(terms) => terms.map(term => term.nextElementSibling.textContent)")
+
+        assert values("Receipt requests") == ["1", "1", "Unavailable"]
+        assert values("Receipts with log lists") == ["0", "1", "Unavailable"]
+        assert values("Requested block height")[-1] == str(third["block_number"])
+        assert values("Initial header height")[-1] == str(third["block_number"])
+        assert values("Final header height")[-1] == str(third["block_number"] + 1)
         with page.expect_download() as event:
             page.locator("#download-selection").click()
         raw = Path(event.value.path()).read_bytes()
