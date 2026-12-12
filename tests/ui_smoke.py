@@ -337,6 +337,56 @@ def exercise_saved_selections(page, expect, base):
     expect(page.locator("#state-filter")).to_have_value("matched")
     expect(cards).to_have_count(0)
     assert json.loads(download()) == empty[0]
+    shared = page.url
+    assert "packet_sha256=" + empty[0]["packet_sha256"] in shared
+    page.goto(shared)
+    expect(page.locator("#empty")).to_be_visible()
+    assert json.loads(download()) == empty[0]
+
+    # A later capture can turn the same zero-row query into a match.
+    sys.path.insert(0, str(ROOT))
+    try:
+        from test_replay_compare import FIRST, observed
+        from transfer_review import build_packet
+    finally:
+        sys.path.pop(0)
+    capture = json.loads((ROOT / "fixtures/balancer-vault/provider-capture.json").read_bytes())
+    first = next(b for b in build_packet()["blocks"] if b["block_number"] == FIRST)
+    next(p for p in capture["providers"] if p["id"] == "publicnode")["blocks"][0] = observed(first)
+    with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder) / "next.json"
+        source.write_text(json.dumps(capture), encoding="utf-8")
+        newer = subprocess.check_output([sys.executable, str(ROOT / "replay_compare.py"), "--capture", str(source)])
+    url = "**/replay/packet.json"
+    page.route(url, lambda route: route.fulfill(body=newer, content_type="application/json"))
+    # Change documents first. Adding only a fragment cannot fetch the new packet.
+    page.goto("about:blank")
+    page.goto(shared + "#observations")
+    warning = page.locator("#packet-mismatch")
+    expect(warning).to_be_visible()
+    expect(cards).to_have_count(9)
+    expect(page.locator("#source-filter")).to_have_value("")
+    choose(empty[0])
+    expect(status).to_contain_text("original packet")
+    expect(warning).to_be_visible()
+    page.locator("#apply-shared-filters").click()
+    expect(warning).to_be_hidden()
+    expect(cards).to_have_count(1)
+    expect(cards.first).to_have_attribute("data-source", "publicnode")
+    assert download("#download-packet") == newer
+    current = json.loads(download())
+    assert current["filters"] == empty[0]["filters"] and len(current["comparisons"]) == 1
+    assert current["packet_sha256"] == json.loads(newer)["sha256"] and current["packet_sha256"] in page.url
+    assert page.url.endswith("#observations")
+    page.goto(shared.replace("source=publicnode", "source=missing"))
+    expect(warning).to_be_visible()
+    expect(page.locator("#filters-unavailable")).to_be_visible()
+    expect(page.locator("#apply-shared-filters")).to_be_hidden()
+    expect(cards).to_have_count(9)
+    page.unroute(url)
+    page.goto(shared)
+    expect(warning).to_be_hidden()
+    expect(page.locator("#empty")).to_be_visible()
     choose(diagnostic)
     expect(page.locator("#show-diagnostics")).to_be_checked()
     expect(page.locator("#source-filter")).to_have_value("diagnostic")
