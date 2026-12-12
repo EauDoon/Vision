@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+The capture summary now distinguishes confirmed provider attempts from unknown attempt status, matching the individual comparison cards.
+
 A saved comparison now reopens when the packet contains an unreadable count. The original observation stays in the full packet.
 
 Recipients can reopen a saved replay selection, including an empty result, on a dashboard with the same packet. Vision checks the filters and matching rows before replacing the current view.
