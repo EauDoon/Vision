@@ -211,6 +211,11 @@
       <div class="scope-line"><span>Vault contract</span> <code id="vault"></code></div>
       <section id="observations" aria-labelledby="results-title">
         <div class="section-heading"><div><p class="chapter">01 <span>/</span> Observation index</p><h2 id="results-title">Block comparisons</h2></div><p id="result-count" role="status"></p></div>
+        <aside id="packet-mismatch" class="diagnostic-note" hidden>
+          <p role="status">This link refers to a different reviewer packet. Showing the current packet without the shared filters.</p>
+          <button id="apply-shared-filters" type="button">Apply filters to this packet</button>
+          <p id="filters-unavailable" hidden>Some shared filters are unavailable here. Choose new filters below.</p>
+        </aside>
         <details class="matrix"><summary>Compare sources side by side</summary>
           <p>Choose a decision to inspect the underlying observation. Diagnostic rows follow the checkbox below.</p>
           <div class="matrix-scroll" tabindex="0" role="region" aria-label="Source and block decisions"><table id="matrix"></table></div>
