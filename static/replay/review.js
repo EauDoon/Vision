@@ -61,8 +61,10 @@ function setSourceOptions() {
 
 // The URL describes only the view. Never use its values to fetch data.
 const viewKeys = ['block', 'source', 'state'];
+let viewSearch;
 function restoreView() {
-  const query = new URLSearchParams(location.search);
+  viewSearch = location.search;
+  const query = new URLSearchParams(viewSearch);
   const digests = query.getAll('packet_sha256');
   const mismatch = digests.length > 0 && (digests.length !== 1 || digests[0] !== packet.sha256);
   byId('packet-mismatch').hidden = !mismatch;
@@ -104,6 +106,7 @@ function saveView() {
   } catch {
     // History may be denied or throttled; the evidence controls must still work.
   }
+  viewSearch = location.search;
   notice.hidden = location.href === url.href;
   renderResults();
 }
@@ -451,7 +454,9 @@ async function loadPacket() {
 for (const key of viewKeys) byId(key + '-filter').addEventListener('change', saveView);
 byId('show-diagnostics').addEventListener('change', () => { setSourceOptions(); renderMatrix(); saveView(); });
 window.addEventListener('popstate', () => {
-  if (!packet) return;
+  // Section links also fire popstate. The address can lag the active filters
+  // after a failed history write, so only a changed query should restore them.
+  if (!packet || location.search === viewSearch) return;
   restoreView();
   renderMatrix();
   byId('view-link-unavailable').hidden = true;
