@@ -63,6 +63,21 @@ function setSourceOptions() {
 const viewKeys = ['block', 'source', 'state'];
 function restoreView() {
   const query = new URLSearchParams(location.search);
+  const digests = query.getAll('packet_sha256');
+  const mismatch = digests.length > 0 && (digests.length !== 1 || digests[0] !== packet.sha256);
+  byId('packet-mismatch').hidden = !mismatch;
+  // Old links without a digest still describe a view on the current packet.
+  if (mismatch) {
+    const filters = {block: query.get('block') || '', source: query.get('source') || '',
+      state: query.get('state') || '', diagnostics: query.get('diagnostics') === '1'};
+    const available = filtersAvailable(filters);
+    byId('apply-shared-filters').hidden = !available;
+    byId('filters-unavailable').hidden = available;
+    applyQuery(new URLSearchParams());
+  } else applyQuery(query);
+}
+
+function applyQuery(query) {
   byId('show-diagnostics').checked = query.get('diagnostics') === '1';
   setSourceOptions();
   for (const key of viewKeys) {
@@ -74,6 +89,8 @@ function restoreView() {
 
 function saveView() {
   const url = new URL(location.href);
+  byId('packet-mismatch').hidden = true;
+  url.searchParams.set('packet_sha256', packet.sha256);
   for (const key of viewKeys) {
     const value = byId(key + '-filter').value;
     if (value) url.searchParams.set(key, value);
@@ -269,6 +286,13 @@ function matchingGroups({block: blockFilter, source: sourceFilter, state: stateF
   return groups;
 }
 
+function filtersAvailable({block, source, state, diagnostics}) {
+  return typeof diagnostics === 'boolean' &&
+    (block === '' || packet.scope.blocks.some(height => String(height) === block)) &&
+    (source === '' || availableSources(diagnostics).some(item => item.id === source)) &&
+    (state === '' || (typeof state === 'string' && Object.hasOwn(decisions, state)));
+}
+
 function verifiedFilters(selection) {
   if (selection?.schema !== 'vision/replay-selection@1' || !Array.isArray(selection.comparisons)) {
     throw new Error('Choose a Vision comparison selection.');
@@ -278,11 +302,7 @@ function verifiedFilters(selection) {
   }
   const filters = selection.filters;
   if (!filters) throw new Error('This summary has no saved filters. Download a new selection from the original view.');
-  const {block, source, state, diagnostics} = filters;
-  if (Object.keys(filters).length !== 4 || typeof diagnostics !== 'boolean' ||
-      (block !== '' && !packet.scope.blocks.some(height => String(height) === block)) ||
-      (source !== '' && !availableSources(diagnostics).some(item => item.id === source)) ||
-      (state !== '' && (typeof state !== 'string' || !Object.hasOwn(decisions, state)))) {
+  if (Object.keys(filters).length !== 4 || !filtersAvailable(filters)) {
     throw new Error('The saved filters are unavailable for this packet.');
   }
   // Recompute the complete ordered summary before changing the visible controls.
@@ -436,6 +456,12 @@ window.addEventListener('popstate', () => {
   renderMatrix();
   byId('view-link-unavailable').hidden = true;
   renderResults();
+});
+byId('apply-shared-filters').addEventListener('click', () => {
+  applyQuery(new URLSearchParams(location.search));
+  renderMatrix();
+  saveView();
+  byId('block-filter').focus();
 });
 byId('open-selection').addEventListener('change', openSelection);
 byId('retry-packet').addEventListener('click', loadPacket);

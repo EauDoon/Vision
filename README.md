@@ -33,6 +33,8 @@ The [local dashboard](http://127.0.0.1:8765/replay/) compares archived Ethereum 
 
 To share a filtered view, choose **Download visible comparison summaries**. The selection includes the block, source, decision and diagnostic setting even when there are no matches. In the dashboard for the same packet, choose **Open saved selection**. Vision checks every matching row before restoring the filters. Earlier summaries without filters remain readable as JSON but cannot restore a view. The complete reviewer packet stays unchanged.
 
+Changing filters or reopening a selection also puts the packet digest in the shareable address. If that address now serves a different packet, Vision shows the current packet without the shared filters and warns you. Choose **Apply filters to this packet** to run the same filters on the new evidence. The results can change. Older links without a digest still use the available packet.
+
 Export and verify the reviewer packet against the bundled archive:
 
 ```bash
