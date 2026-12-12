@@ -303,6 +303,33 @@ def exercise_capture_time(page, expect, base, app_root):
         page.unroute(url)
 
 
+def exercise_attempt_summary(page, expect, base, app_root):
+    """An unavailable flag must not count as a confirmed provider attempt."""
+    capture = json.loads((app_root / "fixtures/balancer-vault/provider-capture.json").read_bytes())
+    capture["providers"][0]["blocks"][1]["attempted"] = "false"
+    capture["providers"][1]["blocks"][2].pop("attempted")
+    with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder) / "capture.json"
+        source.write_text(json.dumps(capture), encoding="utf-8")
+        data = subprocess.check_output([sys.executable, str(app_root / "replay_compare.py"), "--capture", str(source)])
+    url = "**/replay/packet.json"
+    page.route(url, lambda route: route.fulfill(body=data, content_type="application/json"))
+    try:
+        page.goto(base + "/replay/?source=publicnode&block=17034870")
+        expect(page.locator("#capture-summary")).to_have_text(
+            "0 of 6 provider comparisons completed. 2 attempted during this capture. Attempt status unknown for 2.")
+        card = page.locator("#results .observation")
+        expect(card).to_have_attribute("data-state", "incomplete")
+        card.locator(":scope > summary").click()
+        expect(card.locator("dt").filter(has_text="Attempted").locator("xpath=following-sibling::dd[1]")).to_have_text(
+            "Unavailable")
+        with page.expect_download() as event:
+            page.locator("#download-packet").click()
+        assert Path(event.value.path()).read_bytes() == data
+    finally:
+        page.unroute(url)
+
+
 def exercise_incomplete_selections(page, expect, base, app_root):
     """An incomplete capture can contain count evidence that is not a row count."""
     capture = json.loads((app_root / "fixtures/balancer-vault/provider-capture.json").read_bytes())
@@ -823,6 +850,7 @@ def main():
                     assert index, "Empty indexed-evidence export"
                     exercise_replay_dashboard(page, expect, base, args.app_root, destination)
                     exercise_capture_time(page, expect, base, args.app_root)
+                    exercise_attempt_summary(page, expect, base, args.app_root)
                     exercise_incomplete_selections(page, expect, base, args.app_root)
                     exercise_saved_selections(page, expect, base)
                     exercise_atlas_and_matrix(page, expect, base)
