@@ -123,8 +123,11 @@ function eventRow(row) {
     return card;
   }
   const vault = packet.scope.address;
-  const direction = row.to_address === vault && row.from_address === vault ? 'self-transfer'
-    : row.to_address === vault ? 'in' : 'out';
+  const knownEndpoints = [row.from_address, row.to_address].every(value => /^0x[0-9a-f]{40}$/.test(value));
+  const direction = !knownEndpoints ? 'direction unavailable'
+    : row.to_address === vault && row.from_address === vault ? 'self-transfer'
+    : row.to_address === vault ? 'in'
+    : row.from_address === vault ? 'out' : 'outside Vault scope';
   card.append(element('strong', 'Log ' + row.log_index + ' · ' + (tokens[row.contract] || 'Token') + ' ' + direction),
     fields(['raw_amount', 'tx_hash', 'contract', 'from_address', 'to_address'].map(key => [fieldLabels[key], row[key]])));
   return card;
