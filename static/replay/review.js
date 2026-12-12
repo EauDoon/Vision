@@ -477,13 +477,23 @@ async function loadPacket() {
   byId('report').hidden = true;
   byId('capture').hidden = true;
   status.textContent = 'Loading the reviewer packet…';
+  const initialHash = location.hash;
+  const initialScroll = window.scrollY;
+  const initialFocus = document.activeElement;
   try {
     const response = await fetch('./packet.json', {headers: {'Accept': 'application/json'}});
     if (!response.ok) throw new Error('Server returned HTTP ' + response.status + '.');
     const bytes = await response.arrayBuffer();
     const raw = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
+    // The browser can miss a fragment while its section is still hidden.
+    // Leave readers where they are if they moved on during the fetch.
+    const aimedLink = location.hash !== initialHash && document.activeElement?.getAttribute('href') === location.hash;
+    const followLink = window.scrollY === initialScroll && (document.activeElement === initialFocus || aimedLink);
     renderPacket(JSON.parse(raw), bytes, raw);
     status.textContent = '';
+    if (followLink && ['#packet', '#observations', '#method-title'].includes(location.hash)) {
+      byId(location.hash.slice(1)).scrollIntoView();
+    }
   } catch (err) {
     status.textContent = 'Replay comparison unavailable. ' + err.message;
     byId('retry-packet').hidden = false;

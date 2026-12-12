@@ -460,9 +460,19 @@ def exercise_saved_selections(page, expect, base):
         page.get_by_label("Inspect", exact=True).select_option("verify")
         page.reload()
         expect(page.get_by_label("Inspect", exact=True)).to_have_value("verify")
-        page.get_by_role("link", name="Replay comparisons").click()
+        # Make the fragment arrive before its target is visible.
+        held = []
+        packet_url = "**/replay/packet.json"
+        page.route(packet_url, lambda route: held.append(route))
+        with page.expect_request(packet_url):
+            page.get_by_role("link", name="Replay comparisons").click()
+        page.wait_for_load_state("load")
+        expect(page.locator("#report")).to_be_hidden()
+        held[0].continue_()
+        page.unroute(packet_url)
         expect(page.locator("#report")).to_be_visible()
         assert "node=" not in page.url and page.url.endswith("#observations")
+        expect(page.locator("#results-title")).to_be_in_viewport(ratio=1)
 
     status = page.locator("#selection-status")
     cards = page.locator("#results .observation")
@@ -700,6 +710,9 @@ def exercise_atlas_and_matrix(page, expect, base):
     page.get_by_role("button", name="Clear filters").click()
     expect(page.locator("#matrix tbody tr")).to_have_count(3)
 
+    page.get_by_role("link", name="Evidence atlas").click()
+    page.get_by_role("link", name="Open the reviewer packet").click()
+    expect(page.locator("#packet-title")).to_be_in_viewport(ratio=1)
     page.get_by_role("link", name="Evidence atlas").click()
     selector = page.get_by_label("Inspect", exact=True)
     expect(selector).to_have_value("compare")
