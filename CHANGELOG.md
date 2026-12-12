@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+The replay dashboard opens captures with compact UTC times that omit seconds or specify only the hour.
+
 The replay dashboard no longer labels an unrelated transfer as outgoing when an incomplete observation includes a row outside the Vault.
 
 The capture summary now distinguishes confirmed provider attempts from unknown attempt status, matching the individual comparison cards.

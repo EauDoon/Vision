@@ -396,7 +396,8 @@ function captureInstant(value) {
   // Expand basic ISO 8601 only for display. The original packet is the download.
   const normalized = typeof value === 'string' ? value
     .replace(/^(\d{4})(\d\d)(\d\d)(?=[Tt ])/, '$1-$2-$3')
-    .replace(/[Tt ](\d\d)(\d\d)(\d\d)/, 'T$1:$2:$3')
+    .replace(/[Tt ](\d\d)(\d\d)?(\d\d)?(?=[.,Z+-])/,
+      (_, hour, minute = '00', second = '00') => 'T' + hour + ':' + minute + ':' + second)
     .replace(/,(\d+)/, '.$1')
     .replace(/[+-]00(?::?00)?$/, 'Z') : '';
   const instant = new Date(normalized);
