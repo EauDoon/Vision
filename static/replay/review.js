@@ -285,6 +285,22 @@ function renderResults() {
   byId('empty').hidden = count !== 0;
 }
 
+function captureInstant(value) {
+  // Expand basic ISO 8601 only for display. The original packet is the download.
+  const normalized = typeof value === 'string' ? value
+    .replace(/^(\d{4})(\d\d)(\d\d)(?=[Tt ])/, '$1-$2-$3')
+    .replace(/[Tt ](\d\d)(\d\d)(\d\d)/, 'T$1:$2:$3')
+    .replace(/,(\d+)/, '.$1')
+    .replace(/[+-]00(?::?00)?$/, 'Z') : '';
+  const instant = new Date(normalized);
+  // Date can silently move 30 February into March.
+  if (!/^\d{4}-\d\d-\d\d[Tt ]\d\d:\d\d.*Z$/.test(normalized) ||
+      Number.isNaN(instant.getTime()) || instant.toISOString().slice(0, 10) !== normalized.slice(0, 10)) {
+    throw new Error('The packet has no valid capture time.');
+  }
+  return instant;
+}
+
 function renderPacket(data, bytes, raw) {
   if (data?.schema !== 'vision/replay-compare@1' || !/^[0-9a-f]{64}$/.test(data.sha256) ||
       !Array.isArray(data.sources) || !Array.isArray(data.scope?.blocks) ||
@@ -295,9 +311,8 @@ function renderPacket(data, bytes, raw) {
   packet = data;
   archiveBase = packet.archive.repository + '/blob/' + packet.archive.revision;
   byId('vault').textContent = packet.scope.address;
-  const instant = new Date(packet.capture.captured_at);
-  if (Number.isNaN(instant.getTime())) throw new Error('The packet has no valid capture time.');
-  byId('captured-at').dateTime = packet.capture.captured_at;
+  const instant = captureInstant(packet.capture.captured_at);
+  byId('captured-at').dateTime = instant.toISOString();
   byId('captured-at').textContent = instant.toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, ' UTC');
   const publicBlocks = packet.sources.filter(source => source.kind === 'public_capture').flatMap(source => source.blocks);
   const complete = publicBlocks.filter(block => ['matched', 'verified_zero', 'disagreement'].includes(block.decision));

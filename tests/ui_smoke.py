@@ -271,6 +271,34 @@ def exercise_replay_dashboard(page, expect, base, app_root, screenshot_dir):
     page.unroute(url)
 
 
+def exercise_capture_time(page, expect, base, app_root):
+    """A compact UTC capture must remain readable without rewriting the evidence."""
+    if sys.version_info < (3, 11):  # Earlier Python cannot import basic ISO timestamps.
+        return
+    with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder) / "capture.json"
+        capture = json.loads((app_root / "fixtures/balancer-vault/provider-capture.json").read_bytes())
+        capture["captured_at"] = "20261120T081754Z"
+        source.write_text(json.dumps(capture), encoding="utf-8")
+        data = subprocess.check_output([sys.executable, str(app_root / "replay_compare.py"), "--capture", str(source)])
+        url = "**/replay/packet.json"
+        page.route(url, lambda route: route.fulfill(body=data, content_type="application/json"))
+        page.goto(base + "/replay/")
+        expect(page.locator("#captured-at")).to_have_text("2026-11-20 08:17:54 UTC")
+        expect(page.locator("#results details.observation")).to_have_count(9)
+        with page.expect_download() as event:
+            page.locator("#download-packet").click()
+        assert Path(event.value.path()).read_bytes() == data
+        page.unroute(url)
+        invalid = json.loads(data)
+        invalid["capture"]["captured_at"] = "20260230T081754Z"
+        page.route(url, lambda route: route.fulfill(json=invalid))
+        page.reload()
+        expect(page.locator("#load-status")).to_contain_text("no valid capture time")
+        expect(page.locator("#report")).to_be_hidden()
+        page.unroute(url)
+
+
 def exercise_atlas_and_matrix(page, expect, base):
     # The slashless link used by the local workbench must keep its selected source.
     page.goto(base + "/replay?source=publicnode&block=17034869")
@@ -526,6 +554,7 @@ def main():
                     index = json.loads(Path(event.value.path()).read_text())
                     assert index, "Empty indexed-evidence export"
                     exercise_replay_dashboard(page, expect, base, args.app_root, destination)
+                    exercise_capture_time(page, expect, base, args.app_root)
                     exercise_atlas_and_matrix(page, expect, base)
                     exercise_atlas_touch(browser, base)
                     from watch_ui import exercise_watch
