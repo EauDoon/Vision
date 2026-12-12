@@ -497,6 +497,12 @@ def exercise_saved_selections(page, expect, base):
     assert len(json.loads(selected)["comparisons"]) == 1
     visit_atlas()
     assert download() == selected
+    # The atlas is usable even when the shared report cannot load its packet.
+    page.route("**/replay/packet.json", lambda route: route.fulfill(status=503), times=1)
+    page.reload()
+    expect(page.locator("#retry-packet")).to_be_visible()
+    visit_atlas()
+    assert digest in page.url and download() == selected
     conflict = page.locator("#filter-conflict")
     for query in (
         "block=17034869&source=publicnode&source=fixture",
