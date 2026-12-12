@@ -18,6 +18,7 @@ let packet;
 let archiveBase;
 let downloadUrl;
 let selectionUrl;
+let selectionRevision = 0;
 
 function element(tag, content, className) {
   const node = document.createElement(tag);
@@ -46,8 +47,8 @@ function sourceOption(label, value) {
   return new Option(label, value);
 }
 
-function availableSources() {
-  return packet.sources.filter(source => source.kind !== 'diagnostic' || byId('show-diagnostics').checked);
+function availableSources(diagnostics = byId('show-diagnostics').checked) {
+  return packet.sources.filter(source => source.kind !== 'diagnostic' || diagnostics);
 }
 
 function setSourceOptions() {
@@ -236,7 +237,7 @@ function renderMatrix() {
   table.replaceChildren(caption, head, body);
 }
 
-function selectionDownload(groups) {
+function selectionRows(groups) {
   const rows = [];
   for (const height of packet.scope.blocks) {
     for (const {source, block} of groups.get(height) || []) {
@@ -244,30 +245,95 @@ function selectionDownload(groups) {
         archive_count: block.expected.count, observed_count: block.observed?.count ?? null});
     }
   }
-  const summary = {schema: 'vision/replay-selection@1', packet_sha256: packet.sha256, comparisons: rows};
+  return rows;
+}
+
+function selectionDownload(groups, filters) {
+  const summary = {schema: 'vision/replay-selection@1', packet_sha256: packet.sha256,
+    filters, comparisons: selectionRows(groups)};
   if (selectionUrl) URL.revokeObjectURL(selectionUrl);
   selectionUrl = URL.createObjectURL(new Blob([JSON.stringify(summary, null, 2) + '\n'], {type: 'application/json'}));
   byId('download-selection').href = selectionUrl;
 }
-function renderResults() {
-  const blockFilter = byId('block-filter').value;
-  const sourceFilter = byId('source-filter').value;
-  const stateFilter = byId('state-filter').value;
+
+function matchingGroups({block: blockFilter, source: sourceFilter, state: stateFilter, diagnostics}) {
   const groups = new Map();
-  let count = 0;
-  for (const source of availableSources()) {
+  for (const source of availableSources(diagnostics)) {
     if (sourceFilter && source.id !== sourceFilter) continue;
     for (const block of source.blocks) {
       if ((blockFilter && String(block.block_number) !== blockFilter) || (stateFilter && block.decision !== stateFilter)) continue;
       if (!groups.has(block.block_number)) groups.set(block.block_number, []);
       groups.get(block.block_number).push({source, block});
-      count++;
     }
   }
+  return groups;
+}
+
+function verifiedFilters(selection) {
+  if (selection?.schema !== 'vision/replay-selection@1' || !Array.isArray(selection.comparisons)) {
+    throw new Error('Choose a Vision comparison selection.');
+  }
+  if (selection.packet_sha256 !== packet.sha256) {
+    throw new Error('Open this selection on the dashboard for its original packet.');
+  }
+  const filters = selection.filters;
+  if (!filters) throw new Error('This summary has no saved filters. Download a new selection from the original view.');
+  const {block, source, state, diagnostics} = filters;
+  if (Object.keys(filters).length !== 4 || typeof diagnostics !== 'boolean' ||
+      (block !== '' && !packet.scope.blocks.some(height => String(height) === block)) ||
+      (source !== '' && !availableSources(diagnostics).some(item => item.id === source)) ||
+      (state !== '' && (typeof state !== 'string' || !Object.hasOwn(decisions, state)))) {
+    throw new Error('The saved filters are unavailable for this packet.');
+  }
+  // Recompute the complete ordered summary before changing the visible controls.
+  const expected = selectionRows(matchingGroups(filters));
+  const rows = selection.comparisons;
+  if (rows.length !== expected.length || expected.some((row, i) => {
+    const saved = rows[i];
+    return !saved || Object.keys(saved).length !== Object.keys(row).length ||
+      Object.keys(row).some(key => saved[key] !== row[key]);
+  })) throw new Error('The saved comparisons do not match the filters and packet.');
+  return filters;
+}
+
+async function openSelection(event) {
+  const input = event.target;
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  const revision = ++selectionRevision;
+  const status = byId('selection-status');
+  status.textContent = 'Checking selection…';
+  try {
+    if (file.size > 65536) throw new Error('Choose a selection file of at most 64 KiB.');
+    const raw = await file.text();
+    if (revision !== selectionRevision) return;
+    const filters = verifiedFilters(JSON.parse(raw));
+    byId('show-diagnostics').checked = filters.diagnostics;
+    setSourceOptions();
+    for (const key of viewKeys) byId(key + '-filter').value = filters[key];
+    renderMatrix();
+    saveView();
+    status.textContent = 'Selection restored. ' + byId('result-count').textContent + '.';
+  } catch (error) {
+    if (revision !== selectionRevision) return;
+    status.textContent = error instanceof SyntaxError ? 'Choose a valid JSON selection file.' : error.message;
+  }
+}
+
+function renderResults() {
+  // Filter changes, navigation and later file choices supersede pending reads.
+  selectionRevision++;
+  byId('selection-status').textContent = '';
+  const filters = {block: byId('block-filter').value, source: byId('source-filter').value,
+    state: byId('state-filter').value, diagnostics: byId('show-diagnostics').checked};
+  const groups = matchingGroups(filters);
+  let count = 0;
   const result = document.createDocumentFragment();
   for (const number of packet.scope.blocks) {
     const rows = groups.get(number);
     if (!rows) continue;
+    count += rows.length;
     const section = element('section', undefined, 'block');
     const header = element('div', undefined, 'block-heading');
     const coverage = rows[0].block.coverage;
@@ -278,9 +344,9 @@ function renderResults() {
     result.append(section);
   }
   byId('results').replaceChildren(result);
-  selectionDownload(groups);
+  selectionDownload(groups, filters);
   byId('result-count').textContent = count + (count === 1 ? ' comparison' : ' comparisons');
-  byId('reset-filters').hidden = !(blockFilter || sourceFilter || stateFilter || byId('show-diagnostics').checked);
+  byId('reset-filters').hidden = !Object.values(filters).some(Boolean);
   byId('diagnostic-note').hidden = !byId('show-diagnostics').checked;
   byId('empty').hidden = count !== 0;
 }
@@ -371,6 +437,7 @@ window.addEventListener('popstate', () => {
   byId('view-link-unavailable').hidden = true;
   renderResults();
 });
+byId('open-selection').addEventListener('change', openSelection);
 byId('retry-packet').addEventListener('click', loadPacket);
 byId('reset-filters').addEventListener('click', () => {
   byId('block-filter').value = '';
