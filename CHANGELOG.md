@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+The Evidence atlas now keeps the selected replay comparisons when you return to the report.
+
 The replay dashboard opens captures with compact UTC times that omit seconds or specify only the hour.
 
 The replay dashboard no longer labels an unrelated transfer as outgoing when an incomplete observation includes a row outside the Vault.
