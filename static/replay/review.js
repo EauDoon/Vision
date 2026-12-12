@@ -178,6 +178,10 @@ function witnessView(observation) {
   return section;
 }
 
+function summaryCount(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
 function observation(source, block) {
   const item = element('details', undefined, 'observation');
   item.dataset.block = block.block_number;
@@ -187,7 +191,7 @@ function observation(source, block) {
   const title = element('span', source.label, 'src-label');
   if (source.kind === 'public_capture') title.append(element('small', kinds[source.kind], 'source-kind'));
   const obs = block.observed;
-  const count = Number.isSafeInteger(obs?.count) ? obs.count : 'unavailable';
+  const count = summaryCount(obs?.count) ?? 'unavailable';
   const partial = block.decision === 'incomplete' && typeof count === 'number' ? ' (partial)' : '';
   summary.append(title, element('span', 'Archive ' + (block.expected.count ?? 'unavailable') +
     ' · Observed ' + count + partial, 'summary-counts'),
@@ -261,12 +265,13 @@ function renderMatrix() {
   table.replaceChildren(caption, head, body);
 }
 
-function selectionRows(groups) {
+function selectionRows(groups, rawCounts = false) {
   const rows = [];
   for (const height of packet.scope.blocks) {
     for (const {source, block} of groups.get(height) || []) {
       rows.push({block: height, source: source.id, kind: source.kind, decision: block.decision,
-        archive_count: block.expected.count, observed_count: block.observed?.count ?? null});
+        archive_count: block.expected.count,
+        observed_count: rawCounts ? (block.observed?.count ?? null) : summaryCount(block.observed?.count)});
     }
   }
   return rows;
@@ -313,12 +318,18 @@ function verifiedFilters(selection) {
     throw new Error('The saved filters are unavailable for this packet.');
   }
   // Recompute the complete ordered summary before changing the visible controls.
-  const expected = selectionRows(matchingGroups(filters));
+  const expected = selectionRows(matchingGroups(filters), true);
   const rows = selection.comparisons;
   if (rows.length !== expected.length || expected.some((row, i) => {
     const saved = rows[i];
     return !saved || Object.keys(saved).length !== Object.keys(row).length ||
-      Object.keys(row).some(key => saved[key] !== row[key]);
+      Object.keys(row).some(key => {
+        if (key !== 'observed_count') return saved[key] !== row[key];
+        if (saved[key] === summaryCount(row[key])) return false;
+        // Earlier selections copied the packet's raw count, even for incomplete
+        // observations. Match that exact JSON value across a file round trip.
+        return JSON.stringify(saved[key]) !== JSON.stringify(row[key]);
+      });
   })) throw new Error('The saved comparisons do not match the filters and packet.');
   return filters;
 }
