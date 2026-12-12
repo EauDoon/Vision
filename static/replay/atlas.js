@@ -2,6 +2,20 @@
 
 (() => {
   const el = id => document.getElementById(id);
+  // Return to the report even if the interactive canvas is unavailable.
+  function updateReportLinks() {
+    const query = new URLSearchParams(location.search);
+    const view = new URLSearchParams();
+    for (const key of ['block', 'source', 'state', 'diagnostics', 'packet_sha256']) {
+      for (const value of query.getAll(key)) view.append(key, value);
+    }
+    for (const link of document.querySelectorAll('a[href="./"], a[href^="./#"], a[href^="./?"]')) {
+      link.href = './' + (view.size ? '?' + view : '') + link.hash;
+    }
+  }
+  updateReportLinks();
+  window.addEventListener('popstate', updateReportLinks);
+
   const canvas = el('scene');
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
