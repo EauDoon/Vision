@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+The replay dashboard exports visible comparisons to CSV. Each row identifies its packet and distinguishes unavailable counts from zero.
+
 Editing either declared amount clears the fictional case preview. A calculation that finishes after the edit can no longer show differences for old amounts.
 
 When a replay view is empty, reviewers can see which single filters would restore results and clear one without losing the rest of the view.
