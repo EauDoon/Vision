@@ -972,7 +972,25 @@ def main():
                     page.locator("#simulate-gains").fill("1000")
                     page.locator("#simulate-income").fill("50")
                     page.locator("#simulate-form button").click()
-                    expect(page.locator("#simulate-result")).to_contain_text("Preview only")
+                    preview = page.locator("#simulate-result")
+                    expect(preview).to_contain_text("Preview only")
+                    expect(preview).to_contain_text("Gains difference: 1250 USD")
+                    page.locator("#simulate-gains").fill("2000")
+                    expect(preview).to_be_hidden()
+                    pending = []
+                    page.route("**/api/simulate", lambda route: pending.append(route), times=1)
+                    calculate = page.locator("#simulate-form button")
+                    with page.expect_request("**/api/simulate"):
+                        calculate.click()
+                    page.locator("#simulate-income").fill("80")
+                    pending[0].continue_()
+                    expect(calculate).not_to_have_attribute("aria-busy", "true")
+                    expect(preview).to_be_empty()
+                    calculate.click()
+                    expect(preview).to_contain_text("Gains difference: 250 USD")
+                    expect(preview).to_contain_text("Income difference: 100 USD")
+                    page.locator("#simulate-income").fill("")
+                    expect(preview).to_be_hidden()
                     assert page.request.get(base + "/api/case").json() == original, "Preview persisted baseline changes"
                     note = "Synthetic UI smoke test: more price-source evidence needed."
                     page.locator("#review-note").fill(note)
