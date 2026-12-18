@@ -485,6 +485,14 @@ def exercise_saved_selections(page, expect, base):
     cards = page.locator("#results .observation")
     page.goto(base + "/replay/?block=17034869")
     expect(cards).to_have_count(3)
+    choices = page.locator("#state-filter option")
+    expect(choices).to_have_text(["All decisions (3)", "Matched (0)", "Verified zero (1)",
+                                  "Disagreement (0)", "Incomplete (0)", "Unavailable (2)"])
+    expect(page.locator("#block-filter option").first).to_have_text("All blocks (9)")
+    page.check("#show-diagnostics")
+    expect(choices.nth(4)).to_have_text("Incomplete (1)")
+    expect(page.locator("#source-filter option").first).to_have_text("All sources (4)")
+    page.uncheck("#show-diagnostics")
     rows = spreadsheet()
     assert [(r["source"], r["decision"], r["observed_count"]) for r in rows] == [
         ("fixture", "verified_zero", "0"), ("publicnode", "unavailable", ""), ("1rpc", "unavailable", "")]
@@ -496,6 +504,9 @@ def exercise_saved_selections(page, expect, base):
     expect(recovery).to_have_text(["Clear block to see 2 comparisons", "Clear decision to see 1 comparison"])
     assert json.loads(download())["comparisons"] == []
     assert spreadsheet() == []
+    expect(choices.nth(2)).to_have_text("Verified zero (1)")
+    expect(page.locator("#block-filter option").first).to_have_text("All blocks (2)")
+    expect(page.locator("#source-filter option").first).to_have_text("All sources (0)")
     recovery.last.press("Enter")
     expect(page.locator("#state-filter")).to_be_focused()
     expect(recovery).to_have_count(0)
