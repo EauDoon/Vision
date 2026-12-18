@@ -33,6 +33,8 @@ The [local dashboard](http://127.0.0.1:8765/replay/) compares archived Ethereum 
 
 Each block, source and decision choice shows how many comparisons you would get with the other filters unchanged. Counts include diagnostic examples only when enabled. A zero means no comparisons match that combination.
 
+Use **Expand all comparisons** to review every visible comparison together. **Collapse all comparisons** returns to the summaries. Opening cards leaves the share link and downloads unchanged. Changing the filters starts with closed cards.
+
 Expand a comparison and read **Replay witness** to compare the requested height with both returned header heights. Receipt requests include attempts that stopped before a log list arrived. A returned empty list counts as a reply. The comparison decision tells you whether the full evidence matched.
 
 The dashboard displays compact UTC times such as `20261120T0818Z` as `2026-11-20 08:18:00 UTC`. Omitted minutes and seconds display as zero. The downloaded packet retains the original timestamp.
