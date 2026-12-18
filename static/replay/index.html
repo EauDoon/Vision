@@ -231,11 +231,12 @@
         <p id="view-link-unavailable" role="status" hidden>The filters changed, but this browser could not update the shareable address.</p>
         <p class="diagnostic-note" id="diagnostic-note" hidden>Diagnostic examples alter copies of fixture observations to show how disagreement and missing evidence appear.</p>
         <div class="selection-tools">
-          <a id="download-selection" download="vision-replay-selection.json" class="selection-link">Download visible comparison summaries</a>
+          <a id="download-selection" download="vision-replay-selection.json" class="selection-link">Download visible comparison summaries (JSON)</a>
+          <a id="download-comparisons" download="vision-replay-comparisons.csv" class="selection-link">Download visible rows (CSV)</a>
           <label for="open-selection">Open saved selection</label>
           <input id="open-selection" type="file" accept=".json,application/json" aria-describedby="selection-help">
         </div>
-        <p id="selection-help">Selections save the filters and matching rows. Reopen one here with the same reviewer packet.</p>
+        <p id="selection-help">Reopen a JSON selection with the same reviewer packet to restore its filters. In the CSV, a blank observed count means unavailable. A zero is a recorded count.</p>
         <p id="selection-status" role="status"></p>
         <div id="results"></div>
         <div id="empty" class="empty" hidden></div>
