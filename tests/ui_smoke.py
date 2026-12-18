@@ -691,8 +691,31 @@ def exercise_saved_selections(page, expect, base):
     expect(warning).to_be_visible()
     expect(cards).to_have_count(9)
     expect(page.locator("#source-filter")).to_have_value("")
+    reuse = page.locator("#reuse-selection-filters")
+    unfiltered = json.loads(download())
     choose(empty[0])
     expect(status).to_contain_text("original packet")
+    expect(status).to_contain_text("publicnode")
+    expect(reuse).to_be_visible()
+    assert json.loads(download()) == unfiltered
+    choose({**empty[0], "filters": {**empty[0]["filters"], "source": "missing"}})
+    expect(status).to_contain_text("original packet")
+    expect(reuse).to_be_hidden()
+    assert json.loads(download()) == unfiltered
+    choose(empty[0])
+    expect(reuse).to_be_visible()
+    reuse.press("Enter")
+    expect(reuse).to_be_hidden()
+    expect(status).to_contain_text("Saved rows ignored")
+    expect(page.locator("#block-filter")).to_be_focused()
+    fresh = json.loads(download())
+    assert fresh["packet_sha256"] == json.loads(newer)["sha256"]
+    assert fresh["filters"] == empty[0]["filters"] and len(fresh["comparisons"]) == 1
+    assert fresh["comparisons"][0]["block"] == FIRST
+    page.goto(shared + "#observations")
+    expect(cards).to_have_count(9)
+    choose(empty[0])
+    expect(reuse).to_be_visible()
     expect(warning).to_be_visible()
     page.locator("#apply-shared-filters").click()
     expect(warning).to_be_hidden()
@@ -701,6 +724,8 @@ def exercise_saved_selections(page, expect, base):
     expect(cards.first).to_have_attribute("data-source", "publicnode")
     assert download("#download-packet") == newer
     current = json.loads(download())
+    expect(reuse).to_be_hidden()
+    assert current == fresh
     assert current["filters"] == empty[0]["filters"] and len(current["comparisons"]) == 1
     assert current["packet_sha256"] == json.loads(newer)["sha256"] and current["packet_sha256"] in page.url
     assert page.url.endswith("#observations")
