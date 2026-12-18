@@ -476,6 +476,28 @@ def exercise_saved_selections(page, expect, base):
 
     status = page.locator("#selection-status")
     cards = page.locator("#results .observation")
+    # An empty shared view must stay empty until its recipient chooses a change.
+    link = base + "/replay/?source=fixture&block=17034869&state=matched"
+    page.goto(link)
+    recovery = page.locator("#empty button")
+    expect(recovery).to_have_text(["Clear block to see 2 comparisons", "Clear decision to see 1 comparison"])
+    assert json.loads(download())["comparisons"] == []
+    recovery.last.press("Enter")
+    expect(page.locator("#state-filter")).to_be_focused()
+    expect(recovery).to_have_count(0)
+    restored = json.loads(download())
+    assert restored["filters"] == {"source": "fixture", "block": "17034869", "state": "", "diagnostics": False}
+    assert [row["decision"] for row in restored["comparisons"]] == ["verified_zero"]
+    page.reload()
+    expect(cards).to_have_count(1)
+    assert json.loads(download()) == restored
+    page.goto(link)
+    recovery.first.click()
+    assert [row["block"] for row in json.loads(download())["comparisons"]] == [22431084, 17034870]
+    page.goto(base + "/replay/?source=fixture&state=disagreement")
+    expect(recovery).to_have_text(["Clear decision to see 3 comparisons"])
+    expect(page.locator("#show-diagnostics")).not_to_be_checked()
+
     empty = []
     for source, decision in (("publicnode", "matched"), ("fixture", "unavailable")):
         page.goto(base + "/replay/?source=" + source + "&state=" + decision)
