@@ -385,6 +385,33 @@ async function openSelection(event) {
   }
 }
 
+function showRecovery(filters, empty) {
+  const region = byId('empty');
+  region.hidden = !empty;
+  region.replaceChildren();
+  if (!empty) return;
+  region.append(element('p', 'No comparisons match these filters.'));
+  // Keep the same evidence set. In particular, never opt into diagnostics.
+  for (const key of viewKeys) {
+    if (!filters[key]) continue;
+    const groups = matchingGroups({...filters, [key]: ''});
+    let count = 0;
+    for (const rows of groups.values()) count += rows.length;
+    if (!count) continue;
+    const field = key === 'state' ? 'decision' : key;
+    const button = element('button', 'Clear ' + field + ' to see ' + count +
+      (count === 1 ? ' comparison' : ' comparisons'));
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      const control = byId(key + '-filter');
+      control.value = '';
+      saveView();
+      control.focus();
+    });
+    region.append(button);
+  }
+}
+
 function renderResults() {
   // Filter changes, navigation and later file choices supersede pending reads.
   selectionRevision++;
@@ -412,7 +439,7 @@ function renderResults() {
   byId('result-count').textContent = count + (count === 1 ? ' comparison' : ' comparisons');
   byId('reset-filters').hidden = !Object.values(filters).some(Boolean);
   byId('diagnostic-note').hidden = !byId('show-diagnostics').checked;
-  byId('empty').hidden = count !== 0;
+  showRecovery(filters, count === 0);
 }
 
 function captureInstant(value) {
