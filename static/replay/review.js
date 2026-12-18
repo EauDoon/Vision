@@ -350,14 +350,20 @@ function filtersAvailable({block, source, state, diagnostics}) {
     (state === '' || (typeof state === 'string' && Object.hasOwn(decisions, state)));
 }
 
-function verifiedFilters(selection) {
+function checkSelection(selection) {
   if (selection?.schema !== 'vision/replay-selection@1' || !Array.isArray(selection.comparisons)) {
     throw new Error('Choose a Vision comparison selection.');
   }
+  const filters = selection.filters;
   if (selection.packet_sha256 !== packet.sha256) {
+    // Only the criteria can be reused. No rows from a different packet
+    // participate in verification or rendering on this dashboard.
+    if (typeof selection.packet_sha256 === 'string' && /^[a-f0-9]{64}$/.test(selection.packet_sha256)
+        && filters && Object.keys(filters).length === 4 && filtersAvailable(filters)) {
+      return {filters, differentPacket: true};
+    }
     throw new Error('Open this selection on the dashboard for its original packet.');
   }
-  const filters = selection.filters;
   if (!filters) throw new Error('This summary has no saved filters. Download a new selection from the original view.');
   if (Object.keys(filters).length !== 4 || !filtersAvailable(filters)) {
     throw new Error('The saved filters are unavailable for this packet.');
@@ -376,7 +382,22 @@ function verifiedFilters(selection) {
         return JSON.stringify(saved[key]) !== JSON.stringify(row[key]);
       });
   })) throw new Error('The saved comparisons do not match the filters and packet.');
-  return filters;
+  return {filters, differentPacket: false};
+}
+
+const reuseFilters = byId('reuse-selection-filters');
+function clearFilterOffer() {
+  reuseFilters.hidden = true;
+  reuseFilters.onclick = null;
+}
+
+function applySelection(filters, message) {
+  byId('show-diagnostics').checked = filters.diagnostics;
+  setSourceOptions();
+  for (const key of viewKeys) byId(key + '-filter').value = filters[key];
+  renderMatrix();
+  saveView();
+  byId('selection-status').textContent = message + ' ' + byId('result-count').textContent + '.';
 }
 
 async function openSelection(event) {
@@ -384,6 +405,7 @@ async function openSelection(event) {
   const file = input.files[0];
   input.value = '';
   if (!file) return;
+  clearFilterOffer();
   const revision = ++selectionRevision;
   const status = byId('selection-status');
   status.textContent = 'Checking selection…';
@@ -391,13 +413,17 @@ async function openSelection(event) {
     if (file.size > 65536) throw new Error('Choose a selection file of at most 64 KiB.');
     const raw = await file.text();
     if (revision !== selectionRevision) return;
-    const filters = verifiedFilters(JSON.parse(raw));
-    byId('show-diagnostics').checked = filters.diagnostics;
-    setSourceOptions();
-    for (const key of viewKeys) byId(key + '-filter').value = filters[key];
-    renderMatrix();
-    saveView();
-    status.textContent = 'Selection restored. ' + byId('result-count').textContent + '.';
+    const {filters, differentPacket} = checkSelection(JSON.parse(raw));
+    if (!differentPacket) return applySelection(filters, 'Selection restored.');
+    const choices = [filters.block || 'All blocks', filters.source || 'All sources',
+      decisions[filters.state] || 'All decisions', filters.diagnostics ? 'Diagnostics on' : 'Diagnostics off'];
+    status.textContent = 'Only the original packet can verify these rows. Reuse just the filters? ' + choices.join(' · ');
+    reuseFilters.hidden = false;
+    reuseFilters.onclick = () => {
+      if (revision !== selectionRevision) return;
+      applySelection(filters, 'Filters applied to the current packet. Saved rows ignored.');
+      byId('block-filter').focus();
+    };
   } catch (error) {
     if (revision !== selectionRevision) return;
     status.textContent = error instanceof SyntaxError ? 'Choose a valid JSON selection file.' : error.message;
@@ -464,6 +490,7 @@ toggleObservations.addEventListener('click', () => {
 function renderResults() {
   // Filter changes, navigation and later file choices supersede pending reads.
   selectionRevision++;
+  clearFilterOffer();
   byId('selection-status').textContent = '';
   const filters = {block: byId('block-filter').value, source: byId('source-filter').value,
     state: byId('state-filter').value, diagnostics: byId('show-diagnostics').checked};

@@ -39,6 +39,8 @@ Expand a comparison and read **Replay witness** to compare the requested height 
 
 The dashboard displays compact UTC times such as `20261120T0818Z` as `2026-11-20 08:18:00 UTC`. Omitted minutes and seconds display as zero. The downloaded packet retains the original timestamp.
 
+For a selection from a different packet, review the saved criteria before choosing **Apply saved filters to this packet**. This option appears only when all filters are available. The dashboard recomputes the selection from the open packet and ignores the saved rows. Use the original packet to verify those rows.
+
 For a spreadsheet, choose **Download visible rows (CSV)**. Each visible comparison includes the block, source, kind, decision, both counts and packet digest. A blank observed count means unavailable. Read a recorded zero alongside the decision because an incomplete comparison can also show zero. Empty views export just the column headings. Use JSON to reopen a view.
 
 To share a filtered view, choose **Download visible comparison summaries (JSON)**. The selection includes the block, source, decision and diagnostic setting even when there are no matches. An unavailable observed count is saved as `null`. Incomplete comparisons keep any valid partial count, including zero. In the dashboard for the same packet, choose **Open saved selection**. Vision checks every matching row before restoring the filters. Earlier summaries without filters remain readable as JSON but cannot restore a view. The complete reviewer packet stays unchanged.
