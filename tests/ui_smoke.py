@@ -485,6 +485,19 @@ def exercise_saved_selections(page, expect, base):
     cards = page.locator("#results .observation")
     page.goto(base + "/replay/?block=17034869")
     expect(cards).to_have_count(3)
+    toggle = page.locator("#toggle-observations")
+    expanded = page.locator("#results .observation[open]")
+    original = json.loads(download())
+    toggle.press("Enter")
+    expect(expanded).to_have_count(3)
+    expect(toggle).to_have_text("Collapse all comparisons")
+    cards.first.locator("summary").first.click()
+    expect(toggle).to_have_text("Expand all comparisons")
+    toggle.click()
+    expect(expanded).to_have_count(3)
+    toggle.click()
+    expect(expanded).to_have_count(0)
+    assert json.loads(download()) == original
     choices = page.locator("#state-filter option")
     expect(choices).to_have_text(["All decisions (3)", "Matched (0)", "Verified zero (1)",
                                   "Disagreement (0)", "Incomplete (0)", "Unavailable (2)"])
@@ -504,6 +517,7 @@ def exercise_saved_selections(page, expect, base):
     expect(recovery).to_have_text(["Clear block to see 2 comparisons", "Clear decision to see 1 comparison"])
     assert json.loads(download())["comparisons"] == []
     assert spreadsheet() == []
+    expect(toggle).to_be_hidden()
     expect(choices.nth(2)).to_have_text("Verified zero (1)")
     expect(page.locator("#block-filter option").first).to_have_text("All blocks (2)")
     expect(page.locator("#source-filter option").first).to_have_text("All sources (0)")
