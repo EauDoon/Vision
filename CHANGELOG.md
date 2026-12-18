@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+When a replay view is empty, reviewers can see which single filters would restore results and clear one without losing the rest of the view.
+
 The Evidence atlas opens the selected report section even when the replay packet loads after the rest of the page.
 
 The replay dashboard shows both header heights and separates receipt requests from receipts with returned log lists.
