@@ -447,4 +447,43 @@ refreshStatus().catch(() => {
   for (const key of ['events', 'labels', 'crawls']) $('count-' + key).textContent = 'Unknown';
 });
 
-$('simulate-form').addEventListener('submit',e=>{e.preventDefault();busy(e.submitter||e.currentTarget.querySelector('button[type=submit],button:not([type])'),async()=>{const realized_gains=$('simulate-gains').value.trim(),income=$('simulate-income').value.trim();if(!/^-?\d+(\.\d+)?$/.test(realized_gains)||!/^\d+(\.\d+)?$/.test(income))throw new Error('Enter decimal amounts. Income cannot be negative.');const data=await request('/api/simulate',{realized_gains,income});const result=data.result||{};const target=$('simulate-result');target.replaceChildren();target.hidden=false;target.append(badge('synthetic'),text('h3','Preview only · not saved'));if(result.status==='blocked'){target.append(text('p','Calculation blocked. '+(result.issues||[]).map(display).join(' ')));}else{target.append(text('p','Gains difference: '+(result.differences?.realized_gains??'Unresolved')+' '+(result.currency||'')+' · Income difference: '+(result.differences?.income??'Unresolved')+' '+(result.currency||'')));}target.append(text('p','Baseline evidence export and review are unchanged. No tax liability is calculated.','fine'));});});
+const simulation = $('simulate-form');
+const preview = $('simulate-result');
+let previewRevision = 0;
+simulation.addEventListener('input', () => {
+  // Editing either number also retires a response still in flight, even
+  // if the user subsequently types the original value again.
+  previewRevision++;
+  preview.hidden = true;
+  preview.replaceChildren();
+});
+simulation.addEventListener('submit', event => {
+  event.preventDefault();
+  busy(event.submitter || simulation.querySelector('button[type=submit]'), async () => {
+    const revision = previewRevision;
+    const realized_gains = $('simulate-gains').value.trim();
+    const income = $('simulate-income').value.trim();
+    if (!/^-?\d+(\.\d+)?$/.test(realized_gains) || !/^\d+(\.\d+)?$/.test(income)) {
+      throw new Error('Enter decimal amounts. Income cannot be negative.');
+    }
+    let data;
+    try {
+      data = await request('/api/simulate', {realized_gains, income});
+    } catch (error) {
+      if (revision === previewRevision) throw error;
+      return;
+    }
+    if (revision !== previewRevision) return;
+    const result = data.result || {};
+    preview.replaceChildren(badge('synthetic'), text('h3', 'Preview only · not saved'));
+    if (result.status === 'blocked') {
+      preview.append(text('p', 'Calculation blocked. ' + (result.issues || []).map(display).join(' ')));
+    } else {
+      preview.append(text('p', 'Gains difference: ' + (result.differences?.realized_gains ?? 'Unresolved') +
+        ' ' + (result.currency || '') + ' · Income difference: ' + (result.differences?.income ?? 'Unresolved') +
+        ' ' + (result.currency || '')));
+    }
+    preview.append(text('p', 'Baseline evidence export and review are unchanged. No tax liability is calculated.', 'fine'));
+    preview.hidden = false;
+  });
+});
