@@ -45,7 +45,9 @@ function disclosure(title, node) {
 }
 
 function sourceOption(label, value) {
-  return new Option(label, value);
+  const option = new Option(label, value);
+  option.dataset.label = label;
+  return option;
 }
 
 function availableSources(diagnostics = byId('show-diagnostics').checked) {
@@ -429,12 +431,30 @@ function showRecovery(filters, empty) {
   }
 }
 
+function countChoices(filters) {
+  // Each menu replaces only its own constraint. Keep zero choices selectable
+  // so a saved empty view can be restored without changing its meaning.
+  for (const key of viewKeys) {
+    const rows = selectionRows(matchingGroups({...filters, [key]: ''}));
+    const counts = new Map();
+    for (const row of rows) {
+      const value = String(key === 'state' ? row.decision : row[key]);
+      counts.set(value, (counts.get(value) || 0) + 1);
+    }
+    for (const option of byId(key + '-filter').options) {
+      const count = option.value ? counts.get(option.value) || 0 : rows.length;
+      option.textContent = option.dataset.label + ' (' + count + ')';
+    }
+  }
+}
+
 function renderResults() {
   // Filter changes, navigation and later file choices supersede pending reads.
   selectionRevision++;
   byId('selection-status').textContent = '';
   const filters = {block: byId('block-filter').value, source: byId('source-filter').value,
     state: byId('state-filter').value, diagnostics: byId('show-diagnostics').checked};
+  countChoices(filters);
   const groups = matchingGroups(filters);
   let count = 0;
   const result = document.createDocumentFragment();
