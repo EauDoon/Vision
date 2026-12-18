@@ -448,6 +448,19 @@ function countChoices(filters) {
   }
 }
 
+const toggleObservations = byId('toggle-observations');
+function updateToggle() {
+  toggleObservations.textContent = byId('results').querySelector('.observation:not([open])')
+    ? 'Expand all comparisons' : 'Collapse all comparisons';
+}
+byId('results').addEventListener('toggle', updateToggle, true);
+toggleObservations.addEventListener('click', () => {
+  const cards = [...byId('results').querySelectorAll('.observation')];
+  const expand = cards.some(card => !card.open);
+  for (const card of cards) card.open = expand;
+  updateToggle();
+});
+
 function renderResults() {
   // Filter changes, navigation and later file choices supersede pending reads.
   selectionRevision++;
@@ -472,6 +485,8 @@ function renderResults() {
     result.append(section);
   }
   byId('results').replaceChildren(result);
+  toggleObservations.hidden = count < 2;
+  updateToggle();
   selectionDownload(groups, filters);
   byId('result-count').textContent = count + (count === 1 ? ' comparison' : ' comparisons');
   byId('reset-filters').hidden = !Object.values(filters).some(Boolean);
