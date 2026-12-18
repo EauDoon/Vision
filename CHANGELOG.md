@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Reuse the filters from an older selection on a new replay packet. Reviewers must choose to rerun the filters, and the new results use only the open packet.
+
 Open or close all visible replay comparisons together. Filtered-out evidence stays outside the selection.
 
 Preview the number of matching comparisons for every block, source and decision before changing a replay filter.
