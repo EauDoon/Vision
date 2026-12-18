@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import csv
 import hashlib
 import json
 import os
@@ -450,6 +451,12 @@ def exercise_saved_selections(page, expect, base):
             page.locator(selector).click()
         return Path(event.value.path()).read_bytes()
 
+    def spreadsheet():
+        rows = csv.DictReader(download("#download-comparisons").decode().splitlines())
+        assert rows.fieldnames == ["block", "source", "kind", "decision", "archive_count",
+                                   "observed_count", "packet_sha256"]
+        return list(rows)
+
     def choose(record):
         page.locator("#open-selection").set_input_files({
             "name": "selected.json", "mimeType": "application/json", "buffer": json.dumps(record).encode()
@@ -476,12 +483,19 @@ def exercise_saved_selections(page, expect, base):
 
     status = page.locator("#selection-status")
     cards = page.locator("#results .observation")
+    page.goto(base + "/replay/?block=17034869")
+    expect(cards).to_have_count(3)
+    rows = spreadsheet()
+    assert [(r["source"], r["decision"], r["observed_count"]) for r in rows] == [
+        ("fixture", "verified_zero", "0"), ("publicnode", "unavailable", ""), ("1rpc", "unavailable", "")]
+    assert {r["packet_sha256"] for r in rows} == {json.loads(download())["packet_sha256"]}
     # An empty shared view must stay empty until its recipient chooses a change.
     link = base + "/replay/?source=fixture&block=17034869&state=matched"
     page.goto(link)
     recovery = page.locator("#empty button")
     expect(recovery).to_have_text(["Clear block to see 2 comparisons", "Clear decision to see 1 comparison"])
     assert json.loads(download())["comparisons"] == []
+    assert spreadsheet() == []
     recovery.last.press("Enter")
     expect(page.locator("#state-filter")).to_be_focused()
     expect(recovery).to_have_count(0)
@@ -603,6 +617,7 @@ def exercise_saved_selections(page, expect, base):
     page.goto(base + "/replay/?source=diagnostic&diagnostics=1")
     expect(cards).to_have_count(3)
     diagnostic = json.loads(download())
+    assert [row["kind"] for row in spreadsheet()] == ["diagnostic"] * 3
     packet = download("#download-packet")
     page.goto(base + "/replay/")
     expect(cards).to_have_count(9)

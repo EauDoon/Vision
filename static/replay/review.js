@@ -18,6 +18,7 @@ let packet;
 let archiveBase;
 let downloadUrl;
 let selectionUrl;
+let comparisonUrl;
 let selectionRevision = 0;
 
 function element(tag, content, className) {
@@ -303,12 +304,28 @@ function selectionRows(groups, rawCounts = false) {
   return rows;
 }
 
+function comparisonCsv(summary) {
+  const columns = ['block', 'source', 'kind', 'decision', 'archive_count', 'observed_count', 'packet_sha256'];
+  const lines = [columns.join(',')];
+  for (const comparison of summary.comparisons) {
+    const row = {...comparison, packet_sha256: summary.packet_sha256};
+    lines.push(columns.map(key => {
+      const value = String(row[key] ?? '');
+      return /[,"\r\n]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value;
+    }).join(','));
+  }
+  return lines.join('\r\n') + '\r\n';
+}
+
 function selectionDownload(groups, filters) {
   const summary = {schema: 'vision/replay-selection@1', packet_sha256: packet.sha256,
     filters, comparisons: selectionRows(groups)};
   if (selectionUrl) URL.revokeObjectURL(selectionUrl);
   selectionUrl = URL.createObjectURL(new Blob([JSON.stringify(summary, null, 2) + '\n'], {type: 'application/json'}));
   byId('download-selection').href = selectionUrl;
+  if (comparisonUrl) URL.revokeObjectURL(comparisonUrl);
+  comparisonUrl = URL.createObjectURL(new Blob([comparisonCsv(summary)], {type: 'text/csv;charset=utf-8'}));
+  byId('download-comparisons').href = comparisonUrl;
 }
 
 function matchingGroups({block: blockFilter, source: sourceFilter, state: stateFilter, diagnostics}) {
