@@ -71,6 +71,7 @@
       </section>
       <section class="panel"><h2>Alert inbox</h2>
         <div class="fields"><label>Rule<select id="inbox-rule"><option value="">All rules</option></select></label>
+          <label>Case attachment<select id="inbox-linked"><option value="">Any attachment</option><option value="no">Unattached</option><option value="yes">In a case</option></select></label>
           <label>Status<select id="inbox-filter"><option value="">All alerts</option><option value="new">New</option><option value="reviewed">Reviewed</option><option value="dismissed">Dismissed</option></select></label></div>
         <p id="selection-count" role="status">0 selected · choose up to 32 alerts</p>
         <div class="actions">
@@ -86,6 +87,7 @@
       <section class="panel"><h2>Investigations</h2>
         <form class="fields" id="case-filters">
           <label>Title or note<input id="case-search" type="search" maxlength="120" autocomplete="off"></label>
+          <label>Exact event ID<input id="case-event" type="search" maxlength="180" autocomplete="off"></label>
           <label>Case status<select id="case-status"><option value="">All investigations</option><option value="open">Open</option><option value="closed">Closed</option></select></label>
           <button type="submit">Search cases</button>
           <button type="button" id="clear-search">Clear case filters</button>
