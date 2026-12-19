@@ -348,6 +348,37 @@ class ReplayComparisonTests(unittest.TestCase):
         self.assertEqual([item["block"] for item in partial["skipped"]], [FIRST, SECOND])
         self.assertEqual(partial["skipped"][0]["after_decision"], "incomplete")
 
+    def test_cross_provider_comparison_and_trace_preserve_unknowns(self):
+        capture = json.loads(replay_compare.CAPTURE_PATH.read_bytes())
+        capture["captured_at"] = "2026-11-20T08:00:00Z"
+        ref = self.references[FIRST]
+        row = ref["expected"]["rows"][0]
+        more = dict(row, raw_amount=str(int(row["raw_amount"]) + 1))
+        for provider, value in zip(capture["providers"], [row, more]):
+            provider["blocks"][0] = observed(ref, rows=[value])
+            provider["blocks"][2] = observed(self.references[EMPTY])
+        capture["providers"].reverse()
+        packet = replay_compare.build_packet(capture)
+        a, b, c = replay_compare.provider_comparison(packet)["windows"]
+        self.assertEqual(a["decisions"], ["disagreement", "disagreement"])
+        self.assertEqual(a["changed"], [{"log_index": row["log_index"], "fields": ["raw_amount"],
+                                         "left": row, "right": more}])
+        self.assertEqual(b["status"], "incomplete")
+        self.assertNotIn("changed", b)
+        self.assertEqual(c["status"], "equal")
+        trace = replay_compare.trace_transaction(packet, row["tx_hash"].upper())
+        found = {(r["source"], r["block"]): r["rows"] for r in trace["observations"]}
+        self.assertEqual(len(found), 9)
+        self.assertIn(row, found["archive", FIRST])
+        self.assertEqual(found["1rpc", FIRST], [more])
+        self.assertIsNone(found["publicnode", SECOND])
+        self.assertEqual(found["1rpc", EMPTY], [])
+        capture["providers"][0]["blocks"][2] = observed(self.references[EMPTY], block_hash=OTHER_HASH)
+        other = replay_compare.provider_comparison(replay_compare.build_packet(capture))
+        self.assertEqual(other["windows"][2]["status"], "different_block")
+        with self.assertRaises(ValueError):
+            replay_compare.trace_transaction(packet, "unknown")
+
     def test_cli_tracks_retries_even_when_decisions_do_not_change(self):
         first = replay_compare.read_json(replay_compare.CAPTURE_PATH)
         second = copy.deepcopy(first)
