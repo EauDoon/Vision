@@ -185,6 +185,18 @@ def exercise_watch(page, expect, base, root):
     expect(page.locator("#workspace")).not_to_have_attribute("aria-busy", "true")
     boxes.first.check()
     expect(page.locator("#group-open")).to_be_disabled()
+    expect(page.locator("#watches option:checked")).to_contain_text("2 open cases")
+    page.locator("#new-watch summary").click()
+    page.locator("#watch-name").fill("Second watch")
+    page.get_by_role("button", name="Save watch").click()
+    expect(page.locator("#watch-heading")).to_have_text("Second watch")
+    expect(page.locator("#workspace")).not_to_have_attribute("aria-busy", "true")
+    expect(page.locator("#watches option:checked")).to_contain_text("0 new alerts")
+    page.locator("#copy-source").select_option(index=1)
+    page.get_by_role("button", name="Copy rules here").click()
+    expect(page.locator("#rules > li")).to_have_count(3)
+    expect(page.locator("#alerts")).to_contain_text("No alerts match")
+    expect(page.locator("#progress")).to_have_text("0 / 8")
     for width in (1440, 768, 390, 320):
         page.set_viewport_size({"width": width, "height": 900})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"Watch page overflow at {width}px"

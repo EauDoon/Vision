@@ -212,3 +212,30 @@ class WatchHTTP(unittest.TestCase):
         evidence = self.ok(f"export/{case['id']}")["case"]
         self.assertEqual({r["id"] for r in evidence["alerts"]}, {a, b})
         self.assertEqual([r["triage_total"] for r in evidence["alerts"]], [2, 2])
+
+    def test_workload_and_rule_copy_keep_evidence_separate(self):
+        source, dest = self.watch(), self.watch()
+        receipt = dict(watch_id=source, name="Receipt", asset="native", direction="in", min_raw="1")
+        self.ok("rule", receipt)
+        out = self.ok("rule", dict(receipt, name="Payment", direction="out"))
+        self.ok("rule-state", {"rule_id": out["id"], "enabled": False})
+        self.ok("advance", {"watch_id": source})
+        alert = self.ok(f"inbox/{source}")[0]
+        case = self.ok("open", {"alert_id": alert["id"], "title": "Check receipt"})
+        self.ok("archive", {"watch_id": source, "archived": True})
+        self.assertEqual(self.ok("workload"), [
+            {"watch_id": source, "new_alerts": 1, "open_cases": 1},
+            {"watch_id": dest, "new_alerts": 0, "open_cases": 0}])
+        payload = {"watch_id": dest, "source_id": source}
+        self.assertEqual(self.ok("copy-rules", payload)["copied"], 2)
+        self.assertEqual(self.ok("copy-rules", payload)["copied"], 0)
+        self.assertEqual([r["enabled"] for r in self.ok(f"rules/{dest}")], [True, False])
+        self.assertEqual(self.ok(f"inbox/{dest}"), [])
+        self.assertEqual(self.ok(f"cases/{dest}"), [])
+        self.ok("triage", {"alert_id": alert["id"], "status": "reviewed"})
+        self.ok("case-state", {"case_id": case["id"], "status": "closed"})
+        self.assertTrue(all(not r["new_alerts"] and not r["open_cases"] for r in self.ok("workload")))
+        conflict = self.watch()
+        self.ok("rule", dict(receipt, watch_id=conflict, name="Payment"))
+        self.assertEqual(self.call("copy-rules", dict(payload, watch_id=conflict))[0], 400)
+        self.assertEqual([r["name"] for r in self.ok(f"rules/{conflict}")], ["Payment"])

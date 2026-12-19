@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Find watches with new alerts or open cases and reuse a watch’s rules on another watch of the same source type.
+
 Triage selected alerts together or open one investigation with multiple linked alerts in a single operation.
 
 Compare the two saved provider observations directly or trace one transaction through the archive and both observations with `replay_compare.py`.

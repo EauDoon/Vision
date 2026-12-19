@@ -163,7 +163,7 @@ async function drawRules() {
         const result = await api("evaluate-rule", {watch_id:watchId, rule_id:rule.id});
         $("inbox-rule").value = String(rule.id);
         $("inbox-filter").value = "";
-        await drawAlerts();
+        await load();
         return rule.name + " · " + result.created + " new alerts. Showing this rule’s inbox.";
       }));
     }
@@ -325,9 +325,16 @@ async function selectCase(id) {
 }
 
 async function load() {
-  const watches = await api("list");
+  const [watches, counts] = await Promise.all([api("list"), api("workload")]);
+  const workload = new Map(counts.map(row => [row.watch_id, row]));
   const saved = watches.find(w => w.id === watchId) || watches[0];
-  $("watches").replaceChildren(...watches.map(w => new Option("#" + w.id + " · " + w.name + (w.archived ? " · archived" : ""), String(w.id))));
+  $("watches").replaceChildren(...watches.map(w => {
+    const row = workload.get(w.id);
+    const info = row ? row.new_alerts + " new alerts · " + row.open_cases + " open cases" : "Refresh for counts";
+    return new Option("#" + w.id + " · " + w.name + (w.archived ? " · archived" : "") + " · " + info, String(w.id));
+  }));
+  const pending = counts.filter(row => row.new_alerts || row.open_cases);
+  $("workload").textContent = "Watches with new alerts or open cases (including archived) · " + pending.length;
   $("new-watch").open = !saved;
   $("selected").hidden = !saved;
   if (!saved) {
@@ -340,6 +347,10 @@ async function load() {
   watch = saved;
   watchId = saved.id;
   $("watches").value = String(watchId);
+  const sources = watches.filter(w => w.id !== watchId && w.source === watch.source);
+  $("copy-rules").hidden = !sources.length;
+  $("copy-source").replaceChildren(new Option("Choose a watch", ""), ...sources.map(w =>
+    new Option("#" + w.id + " · " + w.name + (w.archived ? " · archived" : ""), String(w.id))));
   drawWatch(changed);
   try {
     await showCase();
@@ -426,6 +437,11 @@ listen("preview-rule","click",async () => {
   }
   return "Preview only. No rule or alerts saved.";
 });
+listen("copy-rules","submit",async () => {
+  const result = await api("copy-rules", {watch_id:watchId, source_id:Number($("copy-source").value)});
+  await drawRules();
+  return result.copied + " rules copied. Evaluate saved observations to check earlier blocks.";
+});
 listen("rule-form","submit",async () => {
   await api("rule",{...draftRule(),name:$("rule-name").value});
   $("draft-result").replaceChildren();
@@ -435,7 +451,7 @@ listen("rule-form","submit",async () => {
 });
 listen("evaluate","click",async () => {
   const result = await api("evaluate",{watch_id:watchId});
-  await drawAlerts();
+  await load();
   return result.created + " new alerts from saved observations.";
 });
 listen("group-triage","click",async () => {
