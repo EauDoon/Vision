@@ -23,7 +23,7 @@ Choose **Watch investigations → Fictional sample**. Collect one window, then r
 - **Chain explorer → Open sample address:** select one of six fictional transfers to see its block, amount, contract and log index. Search accepts transaction hashes, addresses and event IDs.
 - **Label directory:** search “USDC” for a sourced contract reference. A label does not identify the person behind an address or imply any indexed transfers.
 - **Watch investigations:** triage alerts and export a case. Compare two exports offline with `python3 compare_cases.py earlier.json later.json`. [Comparison guide](docs/CASE-COMPARISON.md).
-- **Address flow dossier:** open <http://127.0.0.1:8765/dossier>. Compare incoming, outgoing and self-transfers within a block range, inspect gaps, and export JSON or CSV. Observed flow is not a balance. No new blocks are fetched.
+- **Address flow dossier:** open <http://127.0.0.1:8765/dossier>. Compare incoming, outgoing and self-transfers within a block range, inspect gaps, and export JSON or CSV. Select a counterparty address to see just the transfers between that pair. Both downloads keep the filter. **All counterparties** restores the same block range. Observed flow is not a balance. No new blocks are fetched.
 
 **Review a watch case:** [prepare a handoff](docs/INCIDENT-HANDOFF.md), [verify a response](docs/REVIEWER-RESPONSE.md) or [compare two returns](docs/PAIRED-REVIEW.md). Then [record decisions](docs/SENDER-DECISIONS.md), [reconcile follow-up answers](docs/FOLLOWUP-RECONCILIATION.md) and [close the review](docs/FOLLOWUP-RESOLUTION.md). You can [archive and restore the inputs](docs/RESOLUTION-ARCHIVE.md) or [amend a judgment](docs/RESOLUTION-AMENDMENTS.md).
 
