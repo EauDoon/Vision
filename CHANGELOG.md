@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Use `watch_cases.py --verify FILE --report flows` for deduplicated case transfers or `--report timeline` for the combined case and triage history.
+
 Focus the alert inbox on one rule and triage status. Find open or closed investigations by a phrase in their titles or notes across all pages.
 
 Open a transaction in the local address dossier to inspect and export its transfers. Download per-asset counterparty totals without regrouping the event CSV.
