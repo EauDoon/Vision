@@ -308,6 +308,45 @@ class WatchCaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"1,024"):
             self.work.export(cid)
 
+    def test_combined_reports_reconcile_flows_and_attribute_decisions(self):
+        self.rule()
+        self.rule(name="Second view")
+        self.collection.run(self.watch)
+        rows = self.work.inbox(self.watch)
+        paths, ids, case_ids = [], [], []
+        for rule in ("ETH", "Second view"):
+            linked = [r for r in rows if r["rule_name"] == rule]
+            case = self.work.open_many(self.watch, [r["id"] for r in linked], rule)
+            case_ids.append(case["id"])
+            ident = next(r["id"] for r in linked if r["direction"] == "in")
+            ids.append(ident)
+            self.work.triage(ident, "reviewed" if rule == "ETH" else "dismissed")
+            path = self.db_path.with_name(str(case["id"]) + ".json")
+            path.write_text(json.dumps(self.work.export(case["id"])))
+            paths.append(str(path))
+
+        def run(mode, other):
+            return subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / "watch_cases.py"),
+                                   "--verify", paths[0], "--with-case", other, "--report", mode],
+                                  capture_output=True, text=True)
+
+        result = json.loads(run("flows", paths[1]).stdout)
+        self.assertEqual((result["alert_count"], result["event_count"]), (4, 2))
+        self.assertEqual(result["assets"][0]["net_raw"], "1750000000000000000")
+        tasks = json.loads(run("triage", paths[1]).stdout)["follow_up"]
+        self.assertEqual([t["reasons"] for t in tasks], [["mixed decisions"], ["unreviewed"]])
+        self.assertEqual([r["alert_id"] for r in tasks[0]["decisions"]], ids)
+        for mode, other in [("flows", paths[0]), ("timeline", paths[1])]:
+            refused = run(mode, other)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertEqual(refused.stdout, "")
+        self.collection.run(self.watch)
+        Path(paths[0]).write_text(json.dumps(self.work.export(case_ids[0])))
+        stale = run("flows", paths[1])
+        self.assertEqual(stale.returncode, 1)
+        self.assertEqual(stale.stdout, "")
+        self.assertIn("matching coverage", stale.stderr)
+
     def test_offline_reports_count_each_event_once_and_keep_each_decision(self):
         self.rule()
         self.rule(name="Same predicate")

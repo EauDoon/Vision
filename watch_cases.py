@@ -691,15 +691,25 @@ def _verify(packet):
     nonempty = _verify_coverage(watch, case["coverage"], fixture)
     alerts = case["alerts"]
     _require(isinstance(alerts, list) and 1 <= len(alerts) <= MAX_LINKS, "Invalid case alert count.")
+    alert_ids = _verify_links([case], fixture, nonempty)
+    _verify_history(case, alert_ids)
+    return packet["sha256"]
+
+
+def _verify_links(cases, fixture, nonempty):
+    """Enforce the same observation and rule consistency across the selected cases."""
+    watch = cases[0]["watch"]
+    source = watch["source"]
     alert_ids, triage_ids, hits = set(), set(), set()
     events, inclusions, transactions = {}, {}, {}
     blocks, block_heights, windows, scan_windows = {}, {}, {}, {}
     rules, rule_names = {}, {}
-    for alert in alerts:
+    links = ((case["id"], item) for case in cases for item in case["alerts"])
+    for case_id, alert in links:
         _fields(alert, "id watch_id rule_id rule_name event_id status direction asset raw_amount block_number "
                        "created_at case_id evidence evidence_sha256 rule triage_total triage")
         ident = _id(alert["id"])
-        _require(ident not in alert_ids and _id(alert["watch_id"]) == watch["id"] and _id(alert["case_id"]) == case["id"],
+        _require(ident not in alert_ids and _id(alert["watch_id"]) == watch["id"] and _id(alert["case_id"]) == case_id,
                  "Alert is duplicated or belongs to another watch or case.")
         alert_ids.add(ident)
         _timestamp(alert["created_at"])
@@ -731,10 +741,9 @@ def _verify(packet):
         if height-1 in blocks:
             _require(blocks[height-1]["block_hash"] == witness["parent_hash"], "Adjacent block witnesses disagree.")
     # Nonempty heights without linked alerts still contribute at least one observed event.
-    _require(case["coverage"]["event_count"] >= len(events) + len(nonempty - blocks.keys()),
+    _require(cases[0]["coverage"]["event_count"] >= len(events) + len(nonempty - blocks.keys()),
              "Linked and unlinked observations exceed the reported count.")
-    _verify_history(case, alert_ids)
-    return packet["sha256"]
+    return alert_ids
 
 
 def verify(packet):
@@ -803,17 +812,69 @@ def _timeline(case):
             "entries": rows}
 
 
+def _triage_queue(alerts):
+    grouped = {}
+    for alert in sorted(alerts, key=lambda row: (row["case_id"], row["id"])):
+        decision = {"case_id": alert["case_id"], "alert_id": alert["id"],
+                    "rule_name": alert["rule_name"], "status": alert["status"]}
+        grouped.setdefault(alert["event_id"], []).append(decision)
+    tasks = []
+    for event_id, decisions in sorted(grouped.items()):
+        states = {row["status"] for row in decisions}
+        reasons = []
+        if {"reviewed", "dismissed"} <= states:
+            reasons.append("mixed decisions")
+        if "new" in states:
+            reasons.append("unreviewed")
+        if reasons:
+            tasks.append({"event_id": event_id, "reasons": reasons, "decisions": decisions})
+    return {"scope": "Current linked alerts only. Rules can warrant different decisions.",
+            "follow_up": tasks}
+
+
+def _case_report(packets, mode):
+    """Combine verified exports only when the watch and observation scope agree."""
+    ordered = sorted(packets, key=lambda p: p["case"]["id"])
+    cases = [packet["case"] for packet in ordered]
+    first = cases[0]
+    watch, coverage = first["watch"], first["coverage"]
+    _require(len({c["id"] for c in cases}) == len(cases), "Select each investigation once.")
+    _require(all(c["watch"] == watch and c["coverage"] == coverage for c in cases),
+             "Export from the same watch with matching coverage.")
+    history = [entry["id"] for case in cases for entry in case["history"]]
+    _require(len(history) == len(set(history)), "Case history identifiers overlap.")
+    fixture = {e["id"]: e for e in sample_events()} if watch["source"] == "synthetic" else {}
+    _verify_links(cases, fixture, _verify_coverage(watch, coverage, fixture))
+    alerts = [alert for case in cases for alert in case["alerts"]]
+    report = _flows({"alerts": alerts}) if mode == "flows" else _triage_queue(alerts)
+    sources = [{"case_id": p["case"]["id"], "packet_sha256": p["sha256"],
+                "alert_ids": [a["id"] for a in p["case"]["alerts"]]} for p in ordered]
+    return {"schema": f"vision/watch-set-{mode}@1", "watch": watch, "coverage": coverage,
+            "sources": sources, "origin": "Matching local records cannot prove common origin.", **report}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Check the checksum, evidence links, and scope of a saved Vision case.")
     parser.add_argument("--verify", required=True, metavar="FILE")
-    parser.add_argument("--report", choices=("flows", "timeline"),
-                        help="Print JSON for linked transfers or the complete case and alert history, including notes.")
+    parser.add_argument("--with-case", action="append", default=[], metavar="FILE",
+                        help="Include another case from the same watch in flows or triage (up to three).")
+    parser.add_argument("--report", choices=("flows", "timeline", "triage"),
+                        help="Print linked transfers, the timeline with notes, or flags for missing or mixed reviews.")
     args = parser.parse_args(argv)
+    if args.with_case and (len(args.with_case) > 3 or args.report not in ("flows", "triage")):
+        parser.error("Choose flows or triage and up to three additional cases.")
     try:
         packet = read_packet(args.verify)
+        others = [read_packet(path) for path in args.with_case]
     except (OSError, ValueError, RecursionError):
         parser.exit(1, "Case verification failed. Check the file, packet checksum and internal evidence.\n")
-    if args.report:
+    if others or args.report == "triage":
+        try:
+            result = _case_report([packet, *others], args.report)
+        except ValueError as exc:
+            parser.exit(1, f"Cannot combine case evidence. {exc}\n")
+        print(json.dumps(result, indent=2))
+    elif args.report:
         case = packet["case"]
         result = _flows(case) if args.report == "flows" else _timeline(case)
         print(json.dumps({"schema": f"vision/watch-case-{args.report}@1", "packet_sha256": packet["sha256"],
