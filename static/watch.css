@@ -35,3 +35,5 @@
   .watch .metrics { gap: 14px; }
   .watch .section-head > * { max-width: 100%; }
 }
+.watch .select-alert { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.watch .select-alert input { width: auto; margin: 0; }

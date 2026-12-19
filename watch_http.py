@@ -38,6 +38,8 @@ def handle(handler, path, query, write):
             "evaluate-rule": (cases.evaluate_rule, ("watch_id", "rule_id")),
             "evaluate": (cases.evaluate, ("watch_id",)),
             "triage": (cases.triage, ("alert_id", "status")),
+            "triage-many": (cases.triage_many, ("watch_id", "alert_ids", "status")),
+            "open-many": (cases.open_many, ("watch_id", "alert_ids", "title")),
             "open": (cases.open_case, ("alert_id", "title")),
             "attach": (cases.attach, ("case_id", "alert_id")),
             "note": (cases.note, ("case_id", "text")),
@@ -50,7 +52,7 @@ def handle(handler, path, query, write):
                    for key, val in zip(names, args)):
                 raise ValueError("Choose an existing positive record ID.")
             result = method(*args)
-            return handler.json(201 if action in {"create", "rule", "open", "note"} else 200, result)
+            return handler.json(201 if action in {"create", "rule", "open", "open-many", "note"} else 200, result)
     elif action == "list" and not rest:
         return handler.json(200, collection.watches())
     elif len(rest) == 1:

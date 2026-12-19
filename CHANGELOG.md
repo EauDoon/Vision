@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Triage selected alerts together or open one investigation with multiple linked alerts in a single operation.
+
 Compare the two saved provider observations directly or trace one transaction through the archive and both observations with `replay_compare.py`.
 
 Inspect historical checkpoints offline with `backfill.py --plan`. Pause and resume after a chosen number of new windows with `--max-new-windows`.
