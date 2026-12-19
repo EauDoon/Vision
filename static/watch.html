@@ -64,6 +64,15 @@
       <section class="panel"><h2>Alert inbox</h2>
         <div class="fields"><label>Rule<select id="inbox-rule"><option value="">All rules</option></select></label>
           <label>Status<select id="inbox-filter"><option value="">All alerts</option><option value="new">New</option><option value="reviewed">Reviewed</option><option value="dismissed">Dismissed</option></select></label></div>
+        <p id="selection-count" role="status">0 selected · choose up to 32 alerts</p>
+        <div class="actions">
+          <label>Selected alert status<select id="group-state"><option value="reviewed">Reviewed</option><option value="dismissed">Dismissed</option><option value="new">New</option></select></label>
+          <button id="group-triage" type="button" disabled>Update selected alerts</button>
+        </div>
+        <form id="group-case" class="fields">
+          <label>Case title for selected alerts<input id="group-title" required maxlength="120"></label>
+          <button id="group-open" type="submit" disabled>Open case from selection</button>
+        </form>
         <ul id="alerts" class="records"></ul><button id="more-alerts" type="button" hidden>Load older alerts</button>
       </section>
       <section class="panel"><h2>Investigations</h2>

@@ -128,6 +128,7 @@ function drawWatch(changed) {
   if (changed) {
     $("inbox-filter").value = $("inbox-rule").value = "";
     $("case-filters").reset();
+    $("group-case").reset();
     casePhrase = "";
     $("seek-start").value = watch.start;
     $("seek-end").value = watch.end;
@@ -187,6 +188,20 @@ function inlineForm(label, actionName, submit) {
   return form;
 }
 
+function selectedAlerts() {
+  return Array.from($("alerts").querySelectorAll("input[type=checkbox]:checked"));
+}
+
+function updateSelection() {
+  const selected = selectedAlerts();
+  const count = selected.length;
+  const linked = selected.some(box => box.dataset.linked === "true");
+  $("selection-count").textContent = count + " selected · choose up to 32 alerts" +
+    (linked ? ". To open a case, deselect alerts already attached." : "");
+  $("group-triage").disabled = !count || count > 32;
+  $("group-open").disabled = $("group-triage").disabled || linked;
+}
+
 async function drawAlerts(append = false) {
   const query = new URLSearchParams();
   if ($("inbox-filter").value) query.set("status", $("inbox-filter").value);
@@ -198,6 +213,14 @@ async function drawAlerts(append = false) {
   if (!rows.length && !append) list.append(el("li", "No alerts match this view.", "empty"));
   for (const row of rows) {
     const item = el("li");
+    const selection = el("label", undefined, "select-alert");
+    const box = el("input");
+    box.type = "checkbox";
+    box.value = String(row.id);
+    box.dataset.linked = String(row.case_id !== null);
+    box.addEventListener("change", updateSelection);
+    selection.append(box, "Select alert #" + row.id);
+    item.append(selection);
     item.append(el("strong", row.rule_name + " · " + row.status),
       el("p", "Block " + row.block_number + " · " + row.direction + " · " + row.raw_amount + " raw " + row.asset),
       el("p", row.event_id, "mono"));
@@ -239,6 +262,7 @@ async function drawAlerts(append = false) {
     }
     list.append(item);
   }
+  updateSelection();
   lastAlert = rows.at(-1)?.id;
   $("more-alerts").hidden = rows.length < 100;
 }
@@ -413,6 +437,20 @@ listen("evaluate","click",async () => {
   const result = await api("evaluate",{watch_id:watchId});
   await drawAlerts();
   return result.created + " new alerts from saved observations.";
+});
+listen("group-triage","click",async () => {
+  const alert_ids = selectedAlerts().map(box => Number(box.value));
+  const result = await api("triage-many", {watch_id:watchId, alert_ids, status:$("group-state").value});
+  await load();
+  return result.changed + " alert statuses changed.";
+});
+listen("group-case","submit",async () => {
+  const alert_ids = selectedAlerts().map(box => Number(box.value));
+  const saved = await api("open-many", {watch_id:watchId, alert_ids, title:$("group-title").value});
+  $("group-case").reset();
+  caseId = saved.id;
+  await load();
+  return "Opened case #" + caseId + " with " + alert_ids.length + " selected alerts.";
 });
 listen("inbox-filter","change",() => drawAlerts());
 listen("inbox-rule","change",() => drawAlerts());
