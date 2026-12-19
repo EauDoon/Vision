@@ -141,6 +141,26 @@ class WatchHTTP(unittest.TestCase):
         self.assertEqual(withheld["coverage"]["observed_blocks"], 0)
         self.assertEqual(self.ok(f"inbox/{wid}"), [])
 
+    def test_unassigned_queue_and_cross_rule_case_lookup(self):
+        wid = self.watch()
+        for name in ("First", "Second"):
+            self.ok("rule", dict(watch_id=wid, name=name, asset="native", direction="any", min_raw="1"))
+        self.ok("advance", {"watch_id":wid})
+        rows = self.ok(f"inbox/{wid}")
+        linked = [r for r in rows if r["event_id"] == "fixture:eth:1"]
+        self.assertEqual(len(linked), 2)
+        cases = [self.ok("open", dict(alert_id=r["id"], title=r["rule_name"]))["id"] for r in linked]
+        self.ok("case-state", dict(case_id=cases[0], status="closed"))
+        self.assertEqual(len(self.ok(f"inbox/{wid}?linked=no&status=new")), 2)
+        self.assertEqual([r["case_id"] for r in self.ok(f"inbox/{wid}?linked=yes")], cases)
+        self.assertEqual(self.call(f"inbox/{wid}?linked=wrong")[0], 400)
+        query = f"cases/{wid}?event=fixture:eth:1"
+        self.assertEqual([r["id"] for r in self.ok(query)], cases[::-1])
+        self.assertEqual(self.ok(query + "0"), [])
+        self.assertEqual(self.ok(query + "&status=open&q=" + linked[1]["rule_name"])[0]["id"], cases[1])
+        self.assertEqual(self.ok(query + "&before=" + str(cases[1]))[0]["id"], cases[0])
+        self.assertEqual(self.call(query + "&event=x")[0], 400)
+
     def test_rule_queue_and_literal_case_search(self):
         wid = self.watch()
         for name in ("First", "Second"):

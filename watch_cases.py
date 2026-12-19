@@ -288,9 +288,12 @@ class Casework:
             db.executemany("INSERT INTO case_rule_blocks VALUES(?,?)", ((r["id"], height) for r in pending))
         return {"watch_id": watch_id, "matched": matched, "created": created}
 
-    def inbox(self, watch_id, status=None, before_id=None, limit=100, *, rule_id=None):
+    def inbox(self, watch_id, status=None, before_id=None, limit=100, *, rule_id=None, linked=None):
         before_id = _page(before_id, limit)
         where, args = ["a.watch_id=?"], [watch_id]
+        if linked is not None:
+            _choice(linked, ("yes", "no"), "case attachment")
+            where.append("l.case_id IS NOT NULL" if linked == "yes" else "l.case_id IS NULL")
         if rule_id is not None:
             where.append("a.rule_id=?")
             args.append(_id(rule_id))
@@ -414,9 +417,13 @@ class Casework:
                 _history(db, case_id, "reopened" if status == "open" else "closed")
             return _case(db, case_id)
 
-    def cases(self, watch_id, before_id=None, limit=100, *, status=None, q=None):
+    def cases(self, watch_id, before_id=None, limit=100, *, status=None, q=None, event=None):
         before_id = _page(before_id, limit)
         where, args = ["c.watch_id=?"], [watch_id]
+        if event is not None:
+            where.append("EXISTS (SELECT 1 FROM case_links l JOIN case_alerts a ON a.id=l.alert_id "
+                         "WHERE l.case_id=c.id AND a.event_id=?)")
+            args.append(_text(event, "Event ID", 180))
         if status is not None:
             where.append("c.status=?")
             args.append(_choice(status, ("open", "closed"), "case state"))

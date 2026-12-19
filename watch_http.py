@@ -66,20 +66,22 @@ def handle(handler, path, query, write):
             return handler.json(200, reads[action](number))
         if action == "export":
             return handler.json(200, cases.export(number), f"vision-investigation-{number}.json")
-        params = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=3)
+        params = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=4)
         if any(len(values) != 1 for values in params.values()):
             raise ValueError("Specify each filter once.")
         if action in {"inbox", "cases"}:
-            allowed = {"before", "status", "rule" if action == "inbox" else "q"}
+            allowed = {"before", "status"} | ({"rule", "linked"} if action == "inbox" else {"q", "event"})
             if set(params) - allowed:
                 raise ValueError("Unexpected list filter.")
             before = identifier(params["before"][0]) if "before" in params else None
             status = params.get("status", [None])[0]
             if action == "inbox":
                 rule = identifier(params["rule"][0]) if "rule" in params else None
-                rows = cases.inbox(number, status, before_id=before, rule_id=rule)
+                rows = cases.inbox(number, status, before_id=before, rule_id=rule,
+                                   linked=params.get("linked", [None])[0])
             else:
-                rows = cases.cases(number, before_id=before, status=status, q=params.get("q", [None])[0])
+                rows = cases.cases(number, before_id=before, status=status, q=params.get("q", [None])[0],
+                                   event=params.get("event", [None])[0])
             return handler.json(200, rows)
         if action == "replay":
             start, end = fields(params, "start", "end")

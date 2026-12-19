@@ -11,6 +11,7 @@ let busy = false;
 let lastAlert = null;
 let lastCase = null;
 let casePhrase = "";
+let caseEvent = "";
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -126,10 +127,10 @@ function drawWatch(changed) {
     "Schedule paused. Scheduled collection runs while this local server is open.";
   coverage($("coverage"), c);
   if (changed) {
-    $("inbox-filter").value = $("inbox-rule").value = "";
+    $("inbox-filter").value = $("inbox-rule").value = $("inbox-linked").value = "";
     $("case-filters").reset();
     $("group-case").reset();
-    casePhrase = "";
+    casePhrase = caseEvent = "";
     $("seek-start").value = watch.start;
     $("seek-end").value = watch.end;
     $("replay-output").replaceChildren();
@@ -162,7 +163,7 @@ async function drawRules() {
       item.append(button("Evaluate this rule", async () => {
         const result = await api("evaluate-rule", {watch_id:watchId, rule_id:rule.id});
         $("inbox-rule").value = String(rule.id);
-        $("inbox-filter").value = "";
+        $("inbox-filter").value = $("inbox-linked").value = "";
         await load();
         return rule.name + " · " + result.created + " new alerts. Showing this rule’s inbox.";
       }));
@@ -205,6 +206,7 @@ function updateSelection() {
 async function drawAlerts(append = false) {
   const query = new URLSearchParams();
   if ($("inbox-filter").value) query.set("status", $("inbox-filter").value);
+  if ($("inbox-linked").value) query.set("linked", $("inbox-linked").value);
   if ($("inbox-rule").value) query.set("rule", $("inbox-rule").value);
   if (append && lastAlert) query.set("before", lastAlert);
   const rows = await api("inbox/" + watchId + "?" + query);
@@ -225,6 +227,13 @@ async function drawAlerts(append = false) {
       el("p", "Block " + row.block_number + " · " + row.direction + " · " + row.raw_amount + " raw " + row.asset),
       el("p", row.event_id, "mono"));
     const actions = el("div", undefined, "actions");
+    actions.append(button("Find cases for this event", async () => {
+      $("case-filters").reset();
+      $("case-event").value = row.event_id;
+      await searchCases();
+      $("cases").scrollIntoView({block:"nearest"});
+      return "Showing investigations linked to " + row.event_id + ".";
+    }));
     actions.append(button("View block evidence", async () => {
       $("seek-start").value = $("seek-end").value = row.block_number;
       await replay();
@@ -269,6 +278,7 @@ async function drawAlerts(append = false) {
 
 async function drawCases(append = false) {
   const query = new URLSearchParams();
+  if (caseEvent) query.set("event", caseEvent);
   if (casePhrase) query.set("q", casePhrase);
   if ($("case-status").value) query.set("status", $("case-status").value);
   if (append && lastCase) query.set("before", lastCase);
@@ -469,9 +479,11 @@ listen("group-case","submit",async () => {
   return "Opened case #" + caseId + " with " + alert_ids.length + " selected alerts.";
 });
 listen("inbox-filter","change",() => drawAlerts());
+listen("inbox-linked","change",() => drawAlerts());
 listen("inbox-rule","change",() => drawAlerts());
 async function searchCases() {
   casePhrase = $("case-search").value.trim();
+  caseEvent = $("case-event").value.trim();
   await drawCases();
 }
 listen("case-filters","submit",searchCases);
