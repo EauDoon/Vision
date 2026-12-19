@@ -14,8 +14,8 @@ BOUNDARY = ("Indexed transfer flows only. Net observed flow is not a balance, sp
 
 
 def parse_scope(params):
-    if set(params) - {"address", "dataset", "start", "end", "peer"} or any(len(v) != 1 for v in params.values()):
-        raise ValueError("Use one value for each address, dataset, start, end and peer.")
+    if set(params) - {"address", "dataset", "start", "end", "peer", "asset"} or any(len(v) != 1 for v in params.values()):
+        raise ValueError("Use one value for each address, dataset, start, end, peer and asset.")
     def get(k, default):
         return params.get(k, [default])[0]
     address = normalize_address(get("address", DEMO_ADDRESS).strip())
@@ -35,7 +35,10 @@ def parse_scope(params):
         peer = normalize_address(peer)
         if peer == address:
             raise ValueError("Choose a different counterparty or clear the field to include self-transfers.")
-    return address, ds, *bounds, peer or None
+    asset = get("asset", "").strip()
+    if asset and asset != "native:ETH":
+        asset = normalize_address(asset)
+    return address, ds, *bounds, peer or None, asset or None
 
 
 def coverage(intervals, first, last):
@@ -54,18 +57,24 @@ def coverage(intervals, first, last):
     return gaps
 
 
-def build(store, address, dataset, start, end, peer=None):
+def build(store, address, dataset, start, end, peer=None, asset=None):
     lo,hi = 0 if start is None else start, 2**53-1 if end is None else end
     with store.db() as db:
         db.execute("BEGIN")
-        # Scope before the limit so a busy address can still inspect a smaller pair.
+        # Apply both filters before the limit, even on a busy address.
         if peer is None:
             match = "from_address=? OR to_address=?"
             parties = (address, address)
         else:
             match = "(from_address=? AND to_address=?) OR (from_address=? AND to_address=?)"
             parties = (address, peer, peer, address)
-        rows = db.execute(f"""SELECT * FROM events WHERE dataset=? AND ({match})
+        asset_clause = ""
+        if asset == "native:ETH":
+            asset_clause = "AND contract IS NULL"
+        elif asset is not None:
+            asset_clause = "AND contract=?"
+            parties = (*parties, asset)
+        rows = db.execute(f"""SELECT * FROM events WHERE dataset=? AND ({match}) {asset_clause}
             AND block_number BETWEEN ? AND ? ORDER BY block_number,id LIMIT ?""",
             (dataset, *parties, lo, hi, LIMIT+1)).fetchall()
         windows = db.execute("""SELECT from_block,to_block FROM scans WHERE address=?
@@ -77,8 +86,8 @@ def build(store, address, dataset, start, end, peer=None):
     for row in rows:
         sender,receiver = row["from_address"],row["to_address"]
         direction = "self" if sender==receiver else "out" if sender==address else "in"
-        asset = row["contract"] or "native:ETH"
-        amounts = flows.setdefault(asset, {"in":0,"out":0,"self":0,"events":0})
+        asset_id = row["contract"] or "native:ETH"
+        amounts = flows.setdefault(asset_id, {"in":0,"out":0,"self":0,"events":0})
         amounts[direction] += int(row["raw_amount"])
         amounts["events"] += 1
         counterparty = (receiver if direction=="out" else sender) if direction!="self" else None
@@ -86,7 +95,7 @@ def build(store, address, dataset, start, end, peer=None):
             peers[counterparty or "no recipient"]+=1
         days[row["timestamp"][:10]][direction]+=1
         txs[row["tx_hash"]].append(row["id"])
-        events.append({**dict(row),"direction":direction,"peer":counterparty,"asset_id":asset})
+        events.append({**dict(row),"direction":direction,"peer":counterparty,"asset_id":asset_id})
     assets = [{"asset":k,"events":v["events"],"raw_in":str(v["in"]),"raw_out":str(v["out"]),
                "raw_self":str(v["self"]),"raw_net":str(v["in"]-v["out"])} for k,v in sorted(flows.items())]
     packet = dict(schema="vision/address-dossier@1",address=address,dataset=dataset,start=start,end=end,
@@ -96,6 +105,8 @@ def build(store, address, dataset, start, end, peer=None):
                   unscanned_blocks=coverage(windows,start,end) if dataset=="live" else None)
     if peer is not None:
         packet["peer"] = peer
+    if asset is not None:
+        packet["asset"] = asset
     return {**packet,"sha256":digest(packet)}
 
 
@@ -120,18 +131,26 @@ def render(p):
                 ''.join('<th scope="col">'+e(k)+'</th>' for k in headers)+'</tr></thead><tbody>'+
                 ''.join('<tr>'+''.join(cell(x, first_link if i == 0 else None) for i,x in enumerate(row))+'</tr>' for row in rows)+
                 '</tbody></table></div></section>')
-    scope = {k:p[k] for k in ("address","dataset","start","end") if p[k] is not None}
-    peer = p.get("peer")
-    url = urlencode({**scope, "peer": peer} if peer else scope)
+    scope = {k:p[k] for k in ("address","dataset","start","end","peer","asset") if p.get(k) is not None}
+    peer, asset = p.get("peer"), p.get("asset")
+    url = urlencode(scope)
     def peer_link(value):
         return "/dossier?" + urlencode({**scope, "peer": value})
-    clear = '<p><a href="/dossier?'+e(urlencode(scope))+'">All counterparties</a> · Scan coverage applies to the original address.</p>' if peer else ""
+    def asset_link(value):
+        return "/dossier?" + urlencode({**scope, "asset": value})
+    links = []
+    for key, label in (("peer", "All counterparties"), ("asset", "All assets")):
+        if key in scope:
+            query = urlencode({k:v for k,v in scope.items() if k != key})
+            links.append('<a href="/dossier?'+e(query)+'">'+label+'</a>')
+    clear = '<p>'+' · '.join(links)+' · Scan coverage applies to the original address.</p>' if links else ""
     selected=lambda ds: " selected" if p["dataset"]==ds else ""
     html = ('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
             '<title>Address dossier · Vision</title><link rel="stylesheet" href="/static/dossier.css"><main>'
             '<nav><a href="/">← Chain explorer</a></nav><p>VISION / LOCAL INDEX</p><h1>Address flow dossier</h1>'
             '<p>'+e(BOUNDARY)+'</p><form method="get" action="/dossier"><label>Exact Ethereum address<input required name="address" value="'+e(p["address"])+'"></label>'
             '<label>Counterparty address (optional)<input name="peer" value="'+e(peer or "")+'"></label>'
+            '<label>Asset (optional)<input name="asset" placeholder="Contract or native:ETH" value="'+e(asset or "")+'"></label>'
             '<label>Evidence source<select name="dataset"><option value="synthetic"'+selected("synthetic")+'>Synthetic sample</option>'
             '<option value="live"'+selected("live")+'>Locally indexed chain</option></select></label>'
             +''.join('<label>'+k.capitalize()+' block<input type="number" min="0" step="1" name="'+k+'" value="'+
@@ -140,7 +159,7 @@ def render(p):
             ' transfers / '+str(len(p["transactions"]))+' transactions</h2><p><a href="/dossier.json?'+e(url)+
             '">Download evidence JSON</a> · <a href="/dossier.csv?'+e(url)+'">Download transfer CSV</a></p>')
     html += table('Token flows (raw units)',('Asset','In','Out','Self','Net observed'),
-                  ([a[k] for k in ('asset','raw_in','raw_out','raw_self','raw_net')] for a in p['assets']))
+                  ([a[k] for k in ('asset','raw_in','raw_out','raw_self','raw_net')] for a in p['assets']), None if asset else asset_link)
     html += table('Counterparties (addresses, not identities)',('Peer','Events'),p['peers'].items(), None if peer else peer_link)
     html += table('Daily activity (UTC)',('Day','In','Out','Self'),([d,*[v.get(k,0) for k in ('in','out','self')]] for d,v in p['days'].items()))
     html += table('Transaction drilldown',('Transaction hash','Indexed event IDs'),([k,', '.join(v)] for k,v in p['transactions'].items()))
