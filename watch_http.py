@@ -33,6 +33,7 @@ def handle(handler, path, query, write):
             "advance": (collection.run, ("watch_id",)),
             "schedule": (collection.schedule, ("watch_id", "interval_seconds")),
             "rule": (cases.create_rule, ("watch_id", "name", "direction", "asset", "min_raw")),
+            "copy-rules": (cases.copy_rules, ("watch_id", "source_id")),
             "rule-state": (cases.set_rule, ("rule_id", "enabled")),
             "preview": (cases.preview, ("watch_id", "direction", "asset", "min_raw")),
             "evaluate-rule": (cases.evaluate_rule, ("watch_id", "rule_id")),
@@ -53,6 +54,8 @@ def handle(handler, path, query, write):
                 raise ValueError("Choose an existing positive record ID.")
             result = method(*args)
             return handler.json(201 if action in {"create", "rule", "open", "open-many", "note"} else 200, result)
+    elif action == "workload" and not rest:
+        return handler.json(200, cases.workload())
     elif action == "list" and not rest:
         return handler.json(200, collection.watches())
     elif len(rest) == 1:

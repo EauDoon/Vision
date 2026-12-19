@@ -161,6 +161,37 @@ class Casework:
         with store.db() as db:
             db.executescript(SCHEMA)
 
+    def workload(self):
+        """One snapshot across all watches, including archived work still requiring review."""
+        with self.store.db() as db:
+            return [dict(row) for row in db.execute("""
+                SELECT w.id AS watch_id,
+                       (SELECT count(*) FROM case_alerts a WHERE a.watch_id=w.id AND a.status='new') AS new_alerts,
+                       (SELECT count(*) FROM watch_cases c WHERE c.watch_id=w.id AND c.status='open') AS open_cases
+                FROM watch_scopes w ORDER BY w.id
+            """)]
+
+    def copy_rules(self, watch_id, source_id):
+        """Copy only the predicates and their current enabled state, never review history."""
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            target, source = _scope(db, watch_id), _scope(db, source_id)
+            if watch_id == source_id or target["source"] != source["source"]:
+                raise ValueError("Choose another watch of the same source type.")
+            query = "SELECT name,direction,asset,min_raw,enabled FROM case_rules WHERE watch_id=? ORDER BY id"
+            existing = {row["name"]: tuple(row) for row in db.execute(query, (watch_id,))}
+            additions = []
+            for row in db.execute(query, (source_id,)):
+                if row["name"] not in existing:
+                    additions.append((watch_id, *row, now()))
+                elif existing[row["name"]] != tuple(row):
+                    raise ValueError(f"Rule {row['name']} has different settings. No rules copied.")
+            if len(existing) + len(additions) > MAX_RULES:
+                raise ValueError(f"Copy would exceed {MAX_RULES} rules. No rules copied.")
+            db.executemany("INSERT INTO case_rules(watch_id,name,direction,asset,min_raw,enabled,created_at) "
+                           "VALUES(?,?,?,?,?,?,?)", additions)
+            return {"copied": len(additions)}
+
     def create_rule(self, watch_id, name, direction, asset, min_raw):
         name = _text(name, "Rule name", 100)
         _choice(direction, DIRECTIONS, "direction")
