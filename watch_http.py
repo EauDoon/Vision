@@ -34,6 +34,8 @@ def handle(handler, path, query, write):
             "schedule": (collection.schedule, ("watch_id", "interval_seconds")),
             "rule": (cases.create_rule, ("watch_id", "name", "direction", "asset", "min_raw")),
             "rule-state": (cases.set_rule, ("rule_id", "enabled")),
+            "preview": (cases.preview, ("watch_id", "direction", "asset", "min_raw")),
+            "evaluate-rule": (cases.evaluate_rule, ("watch_id", "rule_id")),
             "evaluate": (cases.evaluate, ("watch_id",)),
             "triage": (cases.triage, ("alert_id", "status")),
             "open": (cases.open_case, ("alert_id", "title")),
