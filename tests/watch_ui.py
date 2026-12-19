@@ -166,6 +166,25 @@ def exercise_watch(page, expect, base, root):
     row.get_by_role("button", name="Evaluate this rule").click()
     expect(page.locator("#alerts > li")).to_have_count(1)
     expect(page.locator("#alerts")).to_contain_text("Vault outflow")
+    page.locator("#direction").select_option("in")
+    page.locator("#rule-name").fill("Second review")
+    page.get_by_role("button", name="Save rule").click()
+    page.locator("#rules > li").filter(has_text="Second review").get_by_role("button", name="Evaluate this rule").click()
+    boxes = page.locator("#alerts input[type=checkbox]")
+    expect(boxes).to_have_count(2)
+    for i in range(2):
+        boxes.nth(i).check()
+    page.locator("#group-triage").click()
+    expect(page.locator("#alerts strong").filter(has_text="reviewed")).to_have_count(2)
+    for i in range(2):
+        boxes.nth(i).check()
+    page.locator("#group-title").fill("Joint case")
+    page.locator("#group-open").click()
+    expect(page.locator("#case-heading")).to_contain_text("Joint case")
+    expect(page.locator("#case-meta")).to_contain_text("2 linked alert")
+    expect(page.locator("#workspace")).not_to_have_attribute("aria-busy", "true")
+    boxes.first.check()
+    expect(page.locator("#group-open")).to_be_disabled()
     for width in (1440, 768, 390, 320):
         page.set_viewport_size({"width": width, "height": 900})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"Watch page overflow at {width}px"

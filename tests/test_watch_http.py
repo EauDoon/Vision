@@ -192,3 +192,23 @@ class WatchHTTP(unittest.TestCase):
         self.assertEqual(self.ok("evaluate-rule", target)["created"], 0)
         self.assertEqual({a["rule_id"] for a in self.ok(f"inbox/{wid}")}, {receipts["id"]})
         self.assertEqual(self.ok("evaluate", {"watch_id": wid})["created"], 1)
+
+    def test_selected_alerts_keep_history_and_refuse_mixed_groups(self):
+        wid = self.watch()
+        self.ok("rule", dict(watch_id=wid, name="All", direction="any", asset="native", min_raw="1"))
+        for _ in range(2):
+            self.ok("advance", {"watch_id": wid})
+        a, b, other = [r["id"] for r in self.ok(f"inbox/{wid}")]
+        group = dict(watch_id=wid, alert_ids=[a, b])
+        review = dict(group, status="reviewed")
+        self.assertEqual(self.ok("triage-many", review)["changed"], 2)
+        self.assertEqual(self.ok("triage-many", review)["changed"], 0)
+        self.assertEqual(self.call("triage-many", dict(review, alert_ids=[other, 999]))[0], 400)
+        self.assertEqual([r["id"] for r in self.ok(f"inbox/{wid}?status=new")], [other])
+        case = self.ok("open-many", dict(group, title="Both"))
+        invalid = dict(group, title="Cannot take an attached alert", alert_ids=[other, b])
+        self.assertEqual(self.call("open-many", invalid)[0], 400)
+        self.assertEqual(self.ok(f"cases/{wid}"), [case])
+        evidence = self.ok(f"export/{case['id']}")["case"]
+        self.assertEqual({r["id"] for r in evidence["alerts"]}, {a, b})
+        self.assertEqual([r["triage_total"] for r in evidence["alerts"]], [2, 2])

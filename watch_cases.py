@@ -280,13 +280,48 @@ class Casework:
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             alert = _alert(db, alert_id)
-            if alert["status"] != status:
-                used = db.execute("SELECT count(*) FROM case_triage WHERE alert_id=?", (alert_id,)).fetchone()[0]
-                if used >= MAX_TRIAGE:
-                    raise ValueError(f"This alert has reached its {MAX_TRIAGE:,}-entry triage history limit.")
-                db.execute("UPDATE case_alerts SET status=? WHERE id=?", (status, alert_id))
-                db.execute("INSERT INTO case_triage(alert_id,status,at) VALUES(?,?,?)", (alert_id, status, now()))
+            self._triage_in(db, alert, status)
             return _alert(db, alert_id)
+
+    @staticmethod
+    def _triage_in(db, alert, status):
+        alert_id = alert["id"]
+        if alert["status"] != status:
+            used = db.execute("SELECT count(*) FROM case_triage WHERE alert_id=?", (alert_id,)).fetchone()[0]
+            if used >= MAX_TRIAGE:
+                raise ValueError(f"This alert has reached its {MAX_TRIAGE:,}-entry triage history limit.")
+            db.execute("UPDATE case_alerts SET status=? WHERE id=?", (status, alert_id))
+            db.execute("INSERT INTO case_triage(alert_id,status,at) VALUES(?,?,?)", (alert_id, status, now()))
+
+    @staticmethod
+    def _selection(db, watch_id, alert_ids):
+        _scope(db, watch_id)
+        if not isinstance(alert_ids, list) or not 1 <= len(alert_ids) <= MAX_LINKS:
+            raise ValueError(f"Select 1–{MAX_LINKS} alerts.")
+        if len({_id(value) for value in alert_ids}) != len(alert_ids):
+            raise ValueError("Select each alert once.")
+        rows = [_alert(db, ident) for ident in alert_ids]
+        if any(row["watch_id"] != watch_id for row in rows):
+            raise ValueError("Choose alerts from this watch.")
+        return rows
+
+    def triage_many(self, watch_id, alert_ids, status):
+        _choice(status, INBOX_STATES, "alert state")
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            alerts = self._selection(db, watch_id, alert_ids)
+            for alert in alerts:
+                self._triage_in(db, alert, status)
+            return {"changed": sum(a["status"] != status for a in alerts)}
+
+    def open_many(self, watch_id, alert_ids, title):
+        title = _text(title, "Case title", 120)
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            alerts = self._selection(db, watch_id, alert_ids)
+            if any(a["case_id"] is not None for a in alerts):
+                raise ValueError("A selected alert already belongs to a case. Choose only unattached alerts.")
+            return self._open_in(db, watch_id, alert_ids, title)
 
     def open_case(self, alert_id, title):
         title = _text(title, "Case title", 120)
@@ -298,11 +333,15 @@ class Casework:
                 if existing["title"] == title:
                     return existing
                 raise ValueError("This alert is already attached to a case.")
-            case_id = db.execute("INSERT INTO watch_cases(watch_id,title,status,created_at) VALUES(?,?,'open',?)",
-                                 (alert["watch_id"], title, now())).lastrowid
-            _history(db, case_id, "opened")
+            return self._open_in(db, alert["watch_id"], [alert_id], title)
+
+    def _open_in(self, db, watch_id, alert_ids, title):
+        case_id = db.execute("INSERT INTO watch_cases(watch_id,title,status,created_at) VALUES(?,?,'open',?)",
+                             (watch_id, title, now())).lastrowid
+        _history(db, case_id, "opened")
+        for alert_id in alert_ids:
             self._link(db, case_id, alert_id)
-            return _case(db, case_id)
+        return _case(db, case_id)
 
     @staticmethod
     def _link(db, case_id, alert_id):
