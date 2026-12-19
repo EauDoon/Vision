@@ -381,6 +381,65 @@ def compare_captures(before, after):
             "compared": len(left), "changes": changes}
 
 
+COMPLETE = {"matched", "verified_zero", "disagreement"}
+
+
+def _providers(packet):
+    return [source for source in packet["sources"] if source["kind"] == "public_capture"]
+
+
+def provider_comparison(packet):
+    """Compare both actual observations in a single dated capture."""
+    left, right = _providers(packet)
+    windows = []
+    for a, b in zip(left["blocks"], right["blocks"], strict=True):
+        window = {"block": a["block_number"], "decisions": [a["decision"], b["decision"]]}
+        windows.append(window)
+        if a["decision"] not in COMPLETE or b["decision"] not in COMPLETE:
+            window["status"] = "incomplete"
+            continue
+        window["block_hashes"] = [side["observed"]["block_hash"] for side in (a, b)]
+        if window["block_hashes"][0] != window["block_hashes"][1]:
+            window["status"] = "different_block"
+            continue
+        lhs, rhs = (_index_rows(side["observed"]["rows"], "Provider") for side in (a, b))
+        changed = []
+        for index in sorted(lhs.keys() & rhs.keys()):
+            fields = [key for key in archive.ROW_FIELDS if lhs[index][key] != rhs[index][key]]
+            if fields:
+                changed.append({"log_index": index, "fields": fields, "left": lhs[index], "right": rhs[index]})
+        window.update(status="equal" if lhs == rhs else "different", changed=changed,
+                      left_only=[lhs[i] for i in sorted(lhs.keys() - rhs.keys())],
+                      right_only=[rhs[i] for i in sorted(rhs.keys() - lhs.keys())])
+    return {"schema": "vision/provider-comparison@1", "capture": packet["capture"],
+            "providers": [left["id"], right["id"]], "windows": windows}
+
+
+def trace_transaction(packet, tx_hash):
+    """Return every matching scoped log, keeping unknown observations distinct from zero."""
+    tx_hash = tx_hash.lower()
+    _require(_hex(HASH, tx_hash), "Expected a transaction hash with 0x and 64 hexadecimal digits.")
+    providers = _providers(packet)
+    observations = []
+
+    def add(source, block, evidence, decision):
+        matches = None
+        if evidence is not None:
+            matches = sorted((row for row in evidence["rows"] if row["tx_hash"] == tx_hash),
+                             key=lambda row: row["log_index"])
+        observations.append({"source": source, "block": block["block_number"], "decision": decision,
+                             "block_hash": evidence["block_hash"] if evidence is not None else None, "rows": matches})
+
+    for block in providers[0]["blocks"]:
+        add("archive", block, block["expected"], "archived")
+    for provider in providers:
+        for block in provider["blocks"]:
+            evidence = block["observed"] if block["decision"] in COMPLETE else None
+            add(provider["id"], block, evidence, block["decision"])
+    return {"schema": "vision/transaction-trace@1", "capture": packet["capture"], "tx_hash": tx_hash,
+            "scope": packet["scope"], "observations": observations}
+
+
 def compare_observations(before, after):
     """Compare complete observations only where log indices share a block identity."""
     def windows(packet):
@@ -391,12 +450,11 @@ def compare_observations(before, after):
     first, second = build_packet(before), build_packet(after)
     left, right = windows(first), windows(second)
     changes, skipped = [], []
-    complete = {"matched", "verified_zero", "disagreement"}
     for key, old in left.items():
         new = right[key]
         pair = {"source": key[0], "block": key[1],
                 "before_decision": old["decision"], "after_decision": new["decision"]}
-        if old["decision"] not in complete or new["decision"] not in complete:
+        if old["decision"] not in COMPLETE or new["decision"] not in COMPLETE:
             skipped.append({**pair, "reason": "Incomplete or unavailable observation."})
             continue
         if old["observed"]["block_hash"] != new["observed"]["block_hash"]:
@@ -461,7 +519,13 @@ def main(argv=None):
                             help="Report changed provider decisions across two saved captures, in argument order.")
     comparison.add_argument("--attempt-history", type=Path, nargs="+", metavar="FILE",
                             help="Track attempts, stages and decisions across 2 to 20 offline captures in input order.")
+    comparison.add_argument("--compare-providers", action="store_true",
+                            help="Compare the two provider observations in one offline capture.")
+    comparison.add_argument("--trace-transaction", metavar="HASH",
+                            help="List scoped transfers in the archive and both saved provider observations.")
     args = parser.parse_args(argv)
+    if args.verify and (args.compare_providers or args.trace_transaction is not None):
+        parser.error("Select verification or a capture report.")
     if args.attempt_history and not 2 <= len(args.attempt_history) <= 20:
         parser.error("--attempt-history requires 2 to 20 capture files")
     if args.attempt_history and (args.capture or args.verify):
@@ -480,6 +544,11 @@ def main(argv=None):
             print(json.dumps(report, indent=2))
             return 0
         capture = read_json(args.capture) if args.capture else None
+        if args.compare_providers or args.trace_transaction is not None:
+            packet = build_packet(capture)
+            report = provider_comparison(packet) if args.compare_providers else trace_transaction(packet, args.trace_transaction)
+            print(json.dumps(report, indent=2))
+            return 0
         if args.verify:
             packet = read_json(args.verify)
             verify_packet(packet, capture)
