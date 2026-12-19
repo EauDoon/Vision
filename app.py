@@ -196,7 +196,7 @@ class Handler(BaseHTTPRequestHandler):
             return watch_http.handle(self, path, url.query, write)
         db=self.server.store
         if not write and path in {"/dossier", "/dossier.json", "/dossier.csv"}:
-            scope = dossier.parse_scope(parse_qs(url.query, keep_blank_values=True, max_num_fields=5))
+            scope = dossier.parse_scope(parse_qs(url.query, keep_blank_values=True, max_num_fields=6))
             packet = dossier.build(db, *scope)
             if path.endswith(".json"):
                 return self.json(200, packet, "vision-address-dossier.json")
