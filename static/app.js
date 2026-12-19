@@ -1,6 +1,6 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const state = {status:null, searchSerial:0, labelSerial:0, caseSerial:0, query:null, snapshot:null, sourceButton:null};
+const state = {status:null, searchSerial:0, labelSerial:0, caseSerial:0, query:null, snapshot:null, sourceButton:null, trail:[]};
 const text = (tag,value,className) => { const el=document.createElement(tag); el.textContent=value == null ? '—' : String(value); if(className) el.className=className; return el; };
 const short = value => typeof value==='string' && value.length>23 ? value.slice(0,10)+'…'+value.slice(-8) : value || '—';
 const display = value => typeof value==='object' ? JSON.stringify(value) : String(value ?? '—');
@@ -83,6 +83,7 @@ function clearLedger() {
   $('identifiers').replaceChildren();
   $('no-events').hidden = true;
   $('export-search').hidden = true;
+  $('next-page').hidden = $('previous-page').hidden = true;
   $('coverage').classList.remove('error');
 }
 
@@ -91,8 +92,11 @@ function renderEvents(data, query) {
   state.snapshot = data;
   const events = data.events || [];
   const count = events.length;
-  $('result-count').textContent = data.truncated ? 'First ' + count + ' matches' : count + (count === 1 ? ' record' : ' records');
-  const context = query === state.status?.demo_address ? 'Results for the fictional sample address. '
+  const page = data.truncated || state.trail.length ? 'Page ' + (state.trail.length + 1) + ' · ' : '';
+  $('result-count').textContent = page + count + (count === 1 ? ' record' : ' records');
+  $('next-page').hidden = !data.next_after;
+  $('previous-page').hidden = state.trail.length === 0;
+  const context = query === state.status?.demo_address && data.dataset !== 'live' ? 'Results for the fictional sample address. '
     : query ? 'Results for “' + query + '”. ' : 'Latest indexed transfers. ';
   const sources = new Map();
   for (const event of events) {
@@ -118,15 +122,23 @@ function renderEvents(data, query) {
   updateExportAvailability();
 }
 
-async function search(query) {
+function searchParams(query, after) {
+  const params = new URLSearchParams({q:query});
+  if ($('ledger-source').value) params.set('dataset', $('ledger-source').value);
+  if (after) params.set('after', after);
+  return params.toString();
+}
+
+async function search(query, trail = []) {
   const serial = ++state.searchSerial;
   clearLedger();
   $('result-count').textContent = 'Searching…';
   $('coverage').textContent = 'Reading the local transfer index…';
   $('ledger-table').setAttribute('aria-busy', 'true');
   try {
-    const data = await request('/api/search?q=' + encodeURIComponent(query));
+    const data = await request('/api/search?' + searchParams(query, trail.at(-1)));
     if (serial !== state.searchSerial) return;
+    state.trail = trail;
     renderEvents(data, query);
   } catch (error) {
     if (serial !== state.searchSerial) return;
@@ -161,6 +173,7 @@ async function labels(query = '') {
       button.type = 'button';
       button.setAttribute('aria-label', 'Inspect transfers for ' + label.name);
       button.addEventListener('click', () => {
+        $('ledger-source').value = '';
         $('query').value = label.address;
         $('crawl-address').value = label.address;
         location.hash = 'explore';
@@ -338,6 +351,7 @@ $('load-demo').addEventListener('click', event => busy(event.currentTarget, asyn
   if (serial !== state.searchSerial || input !== $('query').value) return;
   const address = state.status.demo_address;
   if (!address) throw new Error('The server has not supplied a sample address.');
+  $('ledger-source').value = '';
   $('query').value = address;
   await search(address);
 }));
@@ -363,6 +377,7 @@ $('crawl-form').addEventListener('submit', event => {
       output.textContent = 'Indexed ' + (result.events ?? 0) + ' events from blocks ' + result.from_block +
         '–' + result.to_block + '. ' + (result.coverage || 'Coverage applies to this window.');
       if (state.searchSerial === searchAtStart) {
+        $('ledger-source').value = '';
         $('query').value = address;
         await search(address);
       }
@@ -406,6 +421,7 @@ function updateExportAvailability() {
   if (state.query === null) return;
   const edited = $('query').value.trim() !== state.query;
   $('export-search').disabled = !state.snapshot || edited;
+  $('previous-page').disabled = $('next-page').disabled = !state.snapshot || edited;
   const help = $('export-help');
   help.hidden = false;
   if (!state.snapshot) help.textContent = 'The index changed. Run the search again to review the latest evidence before exporting.';
@@ -413,13 +429,20 @@ function updateExportAvailability() {
   else help.hidden = true;
 }
 $('query').addEventListener('input', updateExportAvailability);
+$('ledger-source').addEventListener('change', () => search($('query').value.trim()));
+$('next-page').addEventListener('click', () => {
+  if (state.snapshot?.next_after) search(state.query, [...state.trail, state.snapshot.next_after]);
+});
+$('previous-page').addEventListener('click', () => {
+  if (state.trail.length && state.snapshot) search(state.query, state.trail.slice(0, -1));
+});
 $('export').addEventListener('click',e=>busy(e.currentTarget,async()=>{await download('/api/evidence','vision-synthetic-case-evidence.json');notice('Synthetic case evidence downloaded. This is not a tax assessment.');}));
 $('export-search').addEventListener('click', event => busy(event.currentTarget, async () => {
   const serial = state.searchSerial;
   const query = state.query;
   if (!state.snapshot || query !== $('query').value.trim()) return;
   try {
-    const response = await downloadResponse('/api/search-export?q=' + encodeURIComponent(query));
+    const response = await downloadResponse('/api/search-export?' + searchParams(query, state.snapshot.after));
     const body = await response.text();
     const evidence = JSON.parse(body);
     if (serial !== state.searchSerial || query !== $('query').value.trim()) return;

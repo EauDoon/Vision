@@ -191,3 +191,7 @@ footer { margin-top: 30px; padding: 20px 0; border-top: 1px solid var(--line); d
   .explore-actions { display: grid; justify-items: start; }
   .simulation-inputs { grid-template-columns: 1fr; }
 }
+.ledger-tools { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: end; margin: 12px 18px; }
+.ledger-tools label { min-width: 0; margin: 0; }
+.ledger-tools select { display: block; margin-top: 4px; }
+.ledger-tools button { min-height: 42px; }

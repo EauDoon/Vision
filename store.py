@@ -180,22 +180,28 @@ class Store:
             return {key: db.execute("SELECT COUNT(*) FROM "+table).fetchone()[0]
                     for key,table in (("events","events"),("labels","labels"),("crawls","scans"))}
 
-    def search(self, q):
+    def search(self, q, *, dataset=None, after=None):
         with self.db() as db:
             db.execute("BEGIN")
-            return self._search(db,q)
+            return self._search(db, q, dataset, after)
 
-    def _search(self,db,q):
+    def _search(self, db, q, dataset, after):
+        if dataset not in (None, "synthetic", "live"):
+            raise ValueError("Choose a fictional or live dataset.")
         if not isinstance(q, str) or len(q)>180:
             raise ValueError("Search must be at most 180 characters.")
         q = q.strip().lower()
         if q.startswith("eip155:1:") and ADDRESS.fullmatch(q[9:]):
             q = q[9:]
-        labq = (" FROM labels WHERE instr(lower(name),?) OR instr(address,?) OR instr(lower(category),?)")
-        labels = [dict(r) for r in db.execute("SELECT *"+labq+" ORDER BY dataset,name LIMIT 50",(q,)*3)]
-        where, args = "", []
+        labq = " FROM labels WHERE (instr(lower(name),?) OR instr(address,?) OR instr(lower(category),?))"
+        label_args = [q] * 3
+        if dataset:
+            labq += " AND dataset=?"
+            label_args.append("synthetic" if dataset == "synthetic" else "reference")
+        labels = [dict(r) for r in db.execute("SELECT *"+labq+" ORDER BY dataset,name LIMIT 50", label_args)]
+        where, args = " WHERE 1", []
         if q:
-            where = (" WHERE (lower(id)=? OR lower(tx_hash)=? OR lower(block_hash)=? OR from_address=? "
+            where = (" WHERE ((lower(id)=? OR lower(tx_hash)=? OR lower(block_hash)=? OR from_address=? "
                      "OR to_address=? OR contract=? OR lower(asset)=? OR CAST(block_number AS TEXT)=? "
                      "OR lower(kind)=?)")
             args = [q]*9
@@ -203,6 +209,19 @@ class Store:
                 # Synthetic label matches never confer meaning on real-chain addresses.
                 where += " OR (dataset=? AND (?=from_address OR ?=to_address OR ?=contract))"
                 args += ["synthetic" if l["dataset"]=="synthetic" else "live",l["address"],l["address"],l["address"]]
+            where += ")"
+        if dataset:
+            where += " AND dataset=?"
+            args.append(dataset)
+        if after is not None:
+            source, _, event_id = after.partition(":")
+            anchor = db.execute("SELECT timestamp FROM events" + where + " AND dataset=? AND id=?",
+                                (*args, source, event_id)).fetchone()
+            if not event_id or anchor is None:
+                raise ValueError("Choose a page boundary from this search.")
+            # A newly indexed, more recent event must not shift the next page.
+            where += " AND (timestamp < ? OR (timestamp = ? AND (dataset, id) > (?, ?)))"
+            args.extend([anchor["timestamp"], anchor["timestamp"], source, event_id])
         rows = [dict(r) for r in db.execute(
             "SELECT * FROM events"+where+" ORDER BY timestamp DESC, dataset, id LIMIT 101",args)]
         identifiers = []
@@ -210,7 +229,15 @@ class Store:
             identifiers.append(dict(type="EVM account (not an identity)",value="eip155:1:"+q))
         if HASH.fullmatch(q):
             identifiers.append(dict(type="32-byte hash (transaction or block)",value=q))
-        return dict(events=rows[:100],truncated=len(rows)>100,labels=labels,identifiers=identifiers,coverage=COVERAGE)
+        page = dict(events=rows[:100], truncated=len(rows)>100, labels=labels, identifiers=identifiers, coverage=COVERAGE)
+        if dataset:
+            page["dataset"] = dataset
+        if after:
+            page["after"] = after
+        if page["truncated"]:
+            last = page["events"][-1]
+            page["next_after"] = last["dataset"] + ":" + last["id"]
+        return page
 
     def record_scan(self, result):
         with self.db() as db:
@@ -251,16 +278,16 @@ class Store:
         with self.db() as db:
             return [json.loads(r[0]) for r in db.execute("SELECT record FROM scans ORDER BY id DESC LIMIT ?",(limit,))]
 
-    def search_export(self,q):
+    def search_export(self, q, *, dataset=None, after=None):
         with self.db() as db:
             db.execute("BEGIN")
-            page=self._search(db,q)
+            page = self._search(db, q, dataset, after)
             relevant = {}
             witnesses = {}
             def add(row):
                 relevant[row["id"]] = {**json.loads(row["record"]), "scan_id": row["id"]}
             norm=q.strip().lower().removeprefix("eip155:1:")
-            if ADDRESS.fullmatch(norm):
+            if dataset != "synthetic" and ADDRESS.fullmatch(norm):
                 for row in db.execute("SELECT id,record FROM scans WHERE address=? ORDER BY id DESC LIMIT 50",(norm,)):
                     add(row)
             for event in page["events"]:
@@ -272,7 +299,7 @@ class Store:
                     add(row)
         body={"schema":"vision/index-extract@1","query":q,"snapshot":page,"crawl_windows":list(relevant.values()),
               "event_witnesses":witnesses,
-              "scope":"At most 100 matching events; recent coverage for searched accounts. Live event IDs map to witnessing scan IDs, or null for missing lineage. Synthetic fixtures never came from an RPC provider."}
+              "scope":"Current page of up to 100 matches. Live searches include recent account coverage. Live event IDs map to witnessing scan IDs, or null for missing lineage. Synthetic fixtures never came from an RPC provider."}
         return {**body,"sha256":digest(body)}
 
     def reviews(self, case_hash):
