@@ -254,6 +254,14 @@ function observation(source, block) {
   return item;
 }
 
+const restoreMatrix = byId('restore-matrix-view');
+let matrixOrigin;
+
+function currentFilters() {
+  return {block: byId('block-filter').value, source: byId('source-filter').value,
+    state: byId('state-filter').value, diagnostics: byId('show-diagnostics').checked};
+}
+
 function renderMatrix() {
   const table = byId('matrix');
   const header = element('tr');
@@ -277,10 +285,22 @@ function renderMatrix() {
       button.type = 'button';
       button.setAttribute('aria-label', source.label + ', block ' + block.block_number + ', ' + decisions[block.decision]);
       button.addEventListener('click', () => {
+        // Several cell visits belong to the same inspection. Remember the
+        // selection from before the first visit, even if it had no matches.
+        const origin = matrixOrigin ?? currentFilters();
         byId('source-filter').value = source.id;
         byId('block-filter').value = String(block.block_number);
         byId('state-filter').value = '';
         saveView();
+        matrixOrigin = origin;
+        restoreMatrix.hidden = false;
+        restoreMatrix.onclick = () => {
+          // A diagnostic toggle or another filter change ends the inspection.
+          for (const key of viewKeys) byId(key + '-filter').value = origin[key];
+          saveView();
+          button.closest('details').open = true;
+          button.focus();
+        };
         const card = byId('results').querySelector('.observation');
         card.open = true;
         card.querySelector('summary').focus();
@@ -492,8 +512,10 @@ function renderResults() {
   selectionRevision++;
   clearFilterOffer();
   byId('selection-status').textContent = '';
-  const filters = {block: byId('block-filter').value, source: byId('source-filter').value,
-    state: byId('state-filter').value, diagnostics: byId('show-diagnostics').checked};
+  matrixOrigin = null;
+  restoreMatrix.hidden = true;
+  restoreMatrix.onclick = null;
+  const filters = currentFilters();
   countChoices(filters);
   const groups = matchingGroups(filters);
   let count = 0;
