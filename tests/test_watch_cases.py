@@ -307,3 +307,44 @@ class WatchCaseTests(unittest.TestCase):
         self.assertEqual(len(self.work.detail(cid)["history"]), 1024)
         with self.assertRaisesRegex(ValueError,"1,024"):
             self.work.export(cid)
+
+    def test_offline_reports_count_each_event_once_and_keep_each_decision(self):
+        self.rule()
+        self.rule(name="Same predicate")
+        self.rule(asset=TOKEN, name="Other asset")
+        self.collection.run(self.watch)
+        alerts = self.work.inbox(self.watch)
+        first = alerts[0]["id"]
+        cid = self.work.open_case(first, "Amounts")["id"]
+        for row in alerts[1:]:
+            self.work.attach(cid, row["id"])
+        self.work.note(cid, "Check timestamps")
+        self.work.triage(first, "reviewed")
+        self.work.triage(first, "new")
+        packet = self.work.export(cid)
+        path = self.db_path.with_suffix(".json")
+        path.write_text(json.dumps(packet))
+
+        def run(report):
+            command = [sys.executable, str(Path(__file__).resolve().parents[1] / "watch_cases.py"),
+                       "--verify", str(path), "--report", report]
+            return subprocess.run(command, capture_output=True, text=True)
+
+        flows = json.loads(run("flows").stdout)
+        self.assertEqual((flows["alert_count"], flows["event_count"]), (5, 3))
+        self.assertEqual({r["asset"]: r["net_raw"] for r in flows["assets"]},
+                         {"native": "1750000000000000000", TOKEN: "48000000"})
+        self.assertEqual(sorted(i for e in flows["events"] for i in e["alert_ids"]), sorted(a["id"] for a in alerts))
+        self.assertEqual(flows["coverage"]["unobserved_ranges"], [[1100004, 1100007]])
+        report = json.loads(run("timeline").stdout)
+        self.assertEqual(report["packet_sha256"], packet["sha256"])
+        rows = report["entries"]
+        self.assertEqual(len(rows), 14)
+        self.assertEqual([r["status"] for r in rows if r["stream"] == "triage" and r["alert_id"] == first],
+                         ["new", "reviewed", "new"])
+        self.assertIn("Check timestamps", [r.get("text") for r in rows])
+        packet["case"]["title"] = "Changed"
+        path.write_text(json.dumps(packet))
+        for kind in ("flows", "timeline"):
+            result = run(kind)
+            self.assertEqual((result.returncode, result.stdout), (1, ""))
