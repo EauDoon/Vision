@@ -63,14 +63,16 @@ def handle(handler, path, query, write):
         if any(len(values) != 1 for values in params.values()):
             raise ValueError("Specify each filter once.")
         if action in {"inbox", "cases"}:
-            allowed = {"before", "status"} if action == "inbox" else {"before"}
+            allowed = {"before", "status", "rule" if action == "inbox" else "q"}
             if set(params) - allowed:
                 raise ValueError("Unexpected list filter.")
             before = identifier(params["before"][0]) if "before" in params else None
+            status = params.get("status", [None])[0]
             if action == "inbox":
-                rows = cases.inbox(number, params.get("status", [None])[0], before_id=before)
+                rule = identifier(params["rule"][0]) if "rule" in params else None
+                rows = cases.inbox(number, status, before_id=before, rule_id=rule)
             else:
-                rows = cases.cases(number, before_id=before)
+                rows = cases.cases(number, before_id=before, status=status, q=params.get("q", [None])[0])
             return handler.json(200, rows)
         if action == "replay":
             start, end = fields(params, "start", "end")
