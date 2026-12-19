@@ -51,6 +51,8 @@ Changing filters or reopening a selection also puts the packet digest in the sha
 
 To compare two saved provider captures offline, run `python3 replay_compare.py --compare-captures before.json after.json`. The [decision change report](docs/OPERATIONS.md#compare-two-saved-captures) lists which provider and block changed and shows both decisions. To see which observed rows or fields changed even when the decisions agree, use `python3 replay_compare.py --compare-observations before.json after.json`.
 
+To see which windows were skipped, retried or reached a different stage across 2 to 20 files, run `python3 replay_compare.py --attempt-history first.json retry.json later.json`. [Read the attempt history](docs/OPERATIONS.md#track-retries-across-captures).
+
 Export and verify the reviewer packet against the bundled archive:
 
 ```bash

@@ -420,6 +420,36 @@ def compare_observations(before, after):
             "compared": len(left) - len(skipped), "skipped": skipped, "changes": changes}
 
 
+def attempt_history(captures):
+    """Track provider progress in file order, keeping only the compact per-window records."""
+    inputs, windows = [], {}
+    for capture in captures:
+        packet = build_packet(capture)
+        inputs.append(packet["capture"])
+        for source in packet["sources"]:
+            if source["kind"] != "public_capture":
+                continue
+            for block in source["blocks"]:
+                observed = block["observed"]
+                number = block["block_number"]
+                key = source["id"], number
+                window = windows.setdefault(key, {"source": source["id"], "block": number,
+                                                   "history": [], "transitions": 0})
+                # A misplaced observation cannot tell us about an attempt at this height.
+                scoped = (type(observed.get("block_number")) is int and observed["block_number"] == number
+                          and observed.get("address") == archive.VAULT
+                          and observed.get("pinned_block_hash") == block["expected"]["block_hash"])
+                flag, stage = observed.get("attempted"), observed.get("stage")
+                state = {"attempted": flag if scoped and type(flag) is bool else None,
+                         "stage": stage if scoped and isinstance(stage, str) and stage.strip() else None,
+                         "decision": block["decision"]}
+                history = window["history"]
+                if history and state != history[-1]:
+                    window["transitions"] += 1
+                history.append(state)
+    return {"schema": "vision/replay-attempt-history@1", "captures": inputs, "windows": list(windows.values())}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", type=Path, metavar="FILE", help="Verify an exported comparison packet offline.")
@@ -429,11 +459,21 @@ def main(argv=None):
                             help="Report row changes in complete observations of the same block offline.")
     comparison.add_argument("--compare-captures", type=Path, nargs=2, metavar=("BEFORE", "AFTER"),
                             help="Report changed provider decisions across two saved captures, in argument order.")
+    comparison.add_argument("--attempt-history", type=Path, nargs="+", metavar="FILE",
+                            help="Track attempts, stages and decisions across 2 to 20 offline captures in input order.")
     args = parser.parse_args(argv)
+    if args.attempt_history and not 2 <= len(args.attempt_history) <= 20:
+        parser.error("--attempt-history requires 2 to 20 capture files")
+    if args.attempt_history and (args.capture or args.verify):
+        parser.error("--attempt-history cannot be combined with --capture or --verify")
     paths = args.compare_captures or args.compare_observations
     if paths and (args.capture or args.verify):
         parser.error("Comparisons take two files and cannot be combined with --capture or --verify")
     try:
+        if args.attempt_history:
+            report = attempt_history(read_json(path) for path in args.attempt_history)
+            print(json.dumps(report, indent=2))
+            return 0
         if paths:
             compare = compare_captures if args.compare_captures else compare_observations
             report = compare(*(read_json(path) for path in paths))

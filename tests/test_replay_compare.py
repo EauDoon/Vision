@@ -348,6 +348,55 @@ class ReplayComparisonTests(unittest.TestCase):
         self.assertEqual([item["block"] for item in partial["skipped"]], [FIRST, SECOND])
         self.assertEqual(partial["skipped"][0]["after_decision"], "incomplete")
 
+    def test_cli_tracks_retries_even_when_decisions_do_not_change(self):
+        first = replay_compare.read_json(replay_compare.CAPTURE_PATH)
+        second = copy.deepcopy(first)
+        retry = second["providers"][0]["blocks"][1]
+        retry.update(attempted=True, started_at=first["captured_at"], error_kind="transport",
+                     stage="chain_id", error="Synthetic transport failure")
+        second["providers"].reverse()
+        self.assertEqual(replay_compare.compare_captures(first, second)["changes"], [])
+        with tempfile.TemporaryDirectory() as directory:
+            left, right = Path(directory) / "left.json", Path(directory) / "right.json"
+            left.write_text(json.dumps(first), encoding="utf-8")
+            right.write_text(json.dumps(second), encoding="utf-8")
+
+            def run(*paths):
+                return subprocess.run([sys.executable, str(ROOT / "replay_compare.py"), "--attempt-history", *paths],
+                                      cwd=directory, capture_output=True, text=True)
+
+            result = run(left, right, left)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(len(report["captures"]), 3)
+            self.assertEqual(report["captures"][0], report["captures"][2])
+            self.assertNotEqual(report["captures"][0], report["captures"][1])
+            self.assertEqual(len(report["windows"]), 6)
+            changed, = [w for w in report["windows"] if w["transitions"]]
+            self.assertEqual((changed["source"], changed["block"], changed["transitions"]), ("publicnode", SECOND, 2))
+            self.assertEqual([e["attempted"] for e in changed["history"]], [False, True, False])
+            self.assertEqual([e["stage"] for e in changed["history"]], ["not_run", "chain_id", "not_run"])
+            for args in ([left], [left] * 21, [left, right, "--verify", left],
+                         [left, right, "--compare-captures", left, right]):
+                self.assertEqual(run(*args).returncode, 2)
+            right.write_text("{}", encoding="utf-8")
+            failed = run(left, right, left)
+            self.assertEqual((failed.returncode, failed.stdout), (1, ""))
+
+    def test_history_distinguishes_missing_flags_misplaced_records_and_stage_changes(self):
+        first = replay_compare.read_json(replay_compare.CAPTURE_PATH)
+        second = copy.deepcopy(first)
+        blocks = second["providers"][0]["blocks"]
+        blocks[0].update(stage="finalized_header", chain_id=1)
+        blocks[1]["attempted"] = 0
+        blocks[2]["block_number"] = FIRST
+        windows = replay_compare.attempt_history([first, second])["windows"]
+        self.assertEqual(windows[0]["transitions"], 1)
+        self.assertEqual(windows[0]["history"][1], {"attempted": True, "stage": "finalized_header",
+                                                    "decision": "unavailable"})
+        self.assertIsNone(windows[1]["history"][1]["attempted"])
+        self.assertEqual(windows[2]["history"][1], {"attempted": None, "stage": None, "decision": "incomplete"})
+
     def test_export_is_deterministic_offline_and_sources_remain_separate(self):
         with patch("socket.create_connection", side_effect=AssertionError("offline replay contacted a host")):
             packet = replay_compare.build_packet()
