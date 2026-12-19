@@ -354,12 +354,47 @@ def verify_packet(packet, capture=None):
              "Comparison differs from the pinned archive, replay witnesses or selected capture.")
 
 
+def compare_captures(before, after):
+    """Compare decisions for the same provider and pinned block in two offline replays."""
+    def decisions(packet):
+        rows = {}
+        for source in packet["sources"]:
+            if source["kind"] != "public_capture":
+                continue
+            for block in source["blocks"]:
+                count = block["observed"].get("count")
+                rows[source["id"], block["block_number"]] = {
+                    "decision": block["decision"],
+                    "observed_count": count if _natural(count) else None,
+                }
+        return rows
+
+    first, second = build_packet(before), build_packet(after)
+    left, right = decisions(first), decisions(second)
+    changes = [
+        {"source": source, "block": number, "before": previous, "after": right[source, number]}
+        for (source, number), previous in left.items()
+        if previous["decision"] != right[source, number]["decision"]
+    ]
+    return {"schema": "vision/replay-decision-changes@1",
+            "before": first["capture"], "after": second["capture"],
+            "compared": len(left), "changes": changes}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", type=Path, metavar="FILE", help="Verify an exported comparison packet offline.")
     parser.add_argument("--capture", type=Path, metavar="FILE", help="Use this separately supplied provider capture.")
+    parser.add_argument("--compare-captures", type=Path, nargs=2, metavar=("BEFORE", "AFTER"),
+                        help="Report changed provider decisions across two saved captures, in argument order.")
     args = parser.parse_args(argv)
+    if args.compare_captures and (args.capture or args.verify):
+        parser.error("--compare-captures takes two files and cannot be combined with --capture or --verify")
     try:
+        if args.compare_captures:
+            report = compare_captures(*(read_json(path) for path in args.compare_captures))
+            print(json.dumps(report, indent=2))
+            return 0
         capture = read_json(args.capture) if args.capture else None
         if args.verify:
             packet = read_json(args.verify)

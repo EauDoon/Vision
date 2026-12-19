@@ -49,6 +49,8 @@ To share a filtered view, choose **Download visible comparison summaries (JSON)*
 
 Changing filters or reopening a selection also puts the packet digest in the shareable address. If that address now serves a different packet, Vision shows the current packet without the shared filters and warns you. Choose **Apply filters to this packet** to run the same filters on the new evidence. The results can change. Older links without a digest still use the available packet. If a link contains conflicting values or a filter is unavailable, Vision warns you and leaves all shared filters off. An empty selection stays empty until you change it. When clearing just one filter would reveal comparisons, the dashboard shows how many. Choose a button to clear only that filter and keep the other settings, including your diagnostic choice. Choose new filters to update the address. To trace how the evidence was assembled, open **Evidence atlas**. The links back to the report keep your filters and packet digest, even after you inspect a different component. **Replay comparisons** and **Open the reviewer packet** bring the selected section into view once its data loads.
 
+To compare two saved provider captures offline, run `python3 replay_compare.py --compare-captures before.json after.json`. The [decision change report](docs/OPERATIONS.md#compare-two-saved-captures) lists which provider and block changed and shows both decisions.
+
 Export and verify the reviewer packet against the bundled archive:
 
 ```bash
