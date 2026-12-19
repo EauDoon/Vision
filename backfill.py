@@ -3,6 +3,9 @@ import argparse
 import json
 import os
 import time
+import sqlite3
+from contextlib import closing, nullcontext
+from pathlib import Path
 
 from chain import ChainError, MAX_EVENTS, _endpoint, crawl, normalize_address
 from store import Store, event_digest, validate_blocks
@@ -30,38 +33,65 @@ def _checkpoint(store, address, first, last):
     """Reuse exact durable headers and event witnesses from one database snapshot."""
     with store.db() as db:
         db.execute('BEGIN')
-        rows = db.execute('SELECT id,record FROM scans WHERE address=? AND from_block=? AND to_block=? ORDER BY id DESC', (address, first, last))
-        for row in rows:
-            try:
-                record = json.loads(row['record'])
-                if not isinstance(record, dict) or type(record.get('chain_id')) is not int:
-                    continue
-                if (record.get('dataset'), record.get('chain_id'), record.get('address'), record.get('from_block'), record.get('to_block')) != ('live', 1, address, first, last):
-                    continue
-                validate_blocks(db, record['blocks'], first, last, require_saved=True)
-                count = record.get('events')
-                if type(count) is not int or not 0 <= count <= MAX_EVENTS:
-                    continue
-                linked = db.execute("SELECT e.* FROM scan_events w LEFT JOIN events e "
-                                    "ON e.dataset='live' AND e.id=w.event_id "
-                                    "WHERE w.scan_id=? LIMIT ?", (row['id'], count+1)).fetchall()
-                if len(linked) != count or any(event['id'] is None for event in linked):
-                    continue
-                # Legacy nonempty windows must reobserve the records once to bind exact rows.
-                expected = record.get('events_sha256')
-                if expected is None:
-                    if count:
-                        continue
-                elif event_digest(linked) != expected:
-                    continue
-                return True
-            except (ValueError, KeyError, TypeError, AttributeError):
+        return _saved_window(db, address, first, last)
+
+
+def _saved_window(db, address, first, last):
+    rows = db.execute('SELECT id,record FROM scans WHERE address=? AND from_block=? AND to_block=? ORDER BY id DESC', (address, first, last))
+    for row in rows:
+        try:
+            record = json.loads(row['record'])
+            if not isinstance(record, dict) or type(record.get('chain_id')) is not int:
                 continue
+            if (record.get('dataset'), record.get('chain_id'), record.get('address'), record.get('from_block'), record.get('to_block')) != ('live', 1, address, first, last):
+                continue
+            validate_blocks(db, record['blocks'], first, last, require_saved=True)
+            count = record.get('events')
+            if type(count) is not int or not 0 <= count <= MAX_EVENTS:
+                continue
+            linked = db.execute("SELECT e.* FROM scan_events w LEFT JOIN events e "
+                                "ON e.dataset='live' AND e.id=w.event_id "
+                                "WHERE w.scan_id=? LIMIT ?", (row['id'], count+1)).fetchall()
+            if len(linked) != count or any(event['id'] is None for event in linked):
+                continue
+            # Legacy nonempty windows must reobserve the records once to bind exact rows.
+            expected = record.get('events_sha256')
+            if expected is None:
+                if count:
+                    continue
+            elif event_digest(linked) != expected:
+                continue
+            return True
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
     return False
 
 
+def _windows(start, end, window):
+    for first in range(start, end+1, window):
+        yield first, min(end, first+window-1)
+
+
+def plan_backfill(path, address, *, start, end, window=8):
+    """Inspect one read-only snapshot without initializing a store or contacting a provider."""
+    address = normalize_address(address)
+    _bounds(start, end, window, 0)
+    path = Path(path)
+    resumed, pending = [], []
+    connection = closing(sqlite3.connect(path.absolute().as_uri() + '?mode=ro', uri=True)) if path.exists() else nullcontext()
+    with connection as db:
+        if db is not None:
+            db.row_factory = sqlite3.Row
+            db.execute('BEGIN')
+        for first, last in _windows(start, end, window):
+            saved = db is not None and _saved_window(db, address, first, last)
+            (resumed if saved else pending).append(dict(from_block=first, to_block=last))
+    return dict(status='planned', chain_id=1, address=address, from_block=start, to_block=end,
+                resumed_windows=resumed, pending_windows=pending, limits=LIMITS)
+
+
 def run_backfill(store, address, *, start, end, rpc_url, window=8, retries=1,
-                 crawler=crawl, sleep=time.sleep):
+                 crawler=crawl, sleep=time.sleep, max_new_windows=None):
     """Return a credential-free report. Failed window is never checkpointed.
 
     RPC URL is operator-controlled environment configuration, not a client field.
@@ -70,16 +100,20 @@ def run_backfill(store, address, *, start, end, rpc_url, window=8, retries=1,
     """
     address = normalize_address(address)
     _bounds(start, end, window, retries)
+    if max_new_windows is not None and (type(max_new_windows) is not int or not 1 <= max_new_windows <= MAX_BLOCKS):
+        raise ValueError('Choose a limit of 1–128 new windows.')
     _endpoint(rpc_url)
     report = dict(status='complete', chain_id=1, address=address, from_block=start,
                   to_block=end, completed_windows=[], resumed_windows=[], failed_window=None,
                   limits=LIMITS)
-    for first in range(start, end+1, window):
-        last = min(end, first+window-1)
+    for first, last in _windows(start, end, window):
         interval = dict(from_block=first, to_block=last)
         if _checkpoint(store, address, first, last):
             report['resumed_windows'].append(interval)
             continue
+        if max_new_windows is not None and len(report['completed_windows']) >= max_new_windows:
+            report.update(status='paused', next_window=interval)
+            return report
         result = None
         for attempt in range(retries+1):
             try:
@@ -120,10 +154,23 @@ def main(argv=None):
     parser.add_argument('--window', type=int, default=8)
     parser.add_argument('--retries', type=int, default=1)
     parser.add_argument('--db', default=os.getenv('VISION_DB','./data/vision.sqlite3'))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--plan', action='store_true', help='Inspect local checkpoints only, without RPC or writes.')
+    mode.add_argument('--max-new-windows', type=int, help='Pause before the next unsaved window after 1–128 new windows.')
     args = parser.parse_args(argv)
     try:
         normalize_address(args.address)
         _bounds(args.start,args.end,args.window,args.retries)
+        if args.max_new_windows is not None and not 1 <= args.max_new_windows <= MAX_BLOCKS:
+            parser.error('Choose a limit of 1–128 new windows.')
+        if args.plan:
+            try:
+                plan = plan_backfill(args.db, args.address, start=args.start, end=args.end, window=args.window)
+            except (OSError, sqlite3.Error):
+                print(json.dumps({'status': 'failed', 'error': 'Unable to read local checkpoints.'}))
+                return 1
+            print(json.dumps(plan, sort_keys=True))
+            return 0
         rpc_url = os.getenv('VISION_RPC_URL')
         if not rpc_url:
             raise ValueError('Set VISION_RPC_URL in the server environment before historical ingestion.')
@@ -133,12 +180,13 @@ def main(argv=None):
     os.umask(0o077)
     try:
         report = run_backfill(Store(args.db), args.address, start=args.start,end=args.end,
-                              window=args.window,retries=args.retries,rpc_url=rpc_url)
+                              window=args.window,retries=args.retries,rpc_url=rpc_url,
+                              max_new_windows=args.max_new_windows)
     except Exception:
         print(json.dumps({'status':'failed','error':'Local index could not be accessed. Verify path and permissions.','limits':LIMITS}))
         return 1
     print(json.dumps(report,sort_keys=True))
-    return 0 if report['status']=='complete' else 1
+    return {'complete': 0, 'paused': 2}.get(report['status'], 1)
 
 
 if __name__ == '__main__':
