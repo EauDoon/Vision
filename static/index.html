@@ -50,6 +50,17 @@
       <div class="explorer-layout">
         <section class="panel events-panel" aria-labelledby="ledger-title">
           <div class="panel-title"><h2 id="ledger-title">Transfer ledger</h2><span id="result-count" class="pill" role="status">Loading…</span></div>
+          <div class="ledger-tools">
+            <label>Transfer source
+              <select id="ledger-source">
+                <option value="">All indexed transfers</option>
+                <option value="live">Live observations only</option>
+                <option value="synthetic">Fictional examples only</option>
+              </select>
+            </label>
+            <button id="previous-page" type="button" class="text-button" hidden>Previous page</button>
+            <button id="next-page" type="button" class="text-button" hidden>Next page</button>
+          </div>
           <p id="coverage" class="coverage">Reading the local index…</p>
           <p id="source-mix" class="source-mix" hidden></p>
           <p id="no-events" class="empty" hidden></p>
