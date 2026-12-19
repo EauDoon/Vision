@@ -1,5 +1,10 @@
 import csv
 import io
+import http.client
+from contextlib import closing
+import json
+import threading
+from unittest.mock import patch
 from pathlib import Path
 import tempfile
 import unittest
@@ -25,6 +30,52 @@ class Dossier(unittest.TestCase):
         self.assertEqual(self.packet(dataset="live")["events"],[])
         self.assertEqual(len(self.packet(start="1100001",end="1100001")["events"]),1)
         self.assertIn('Download evidence JSON',render(p))
+    def test_filter_before_limit_and_keep_original_coverage_scope(self):
+        with patch("dossier.LIMIT", 3):
+            with self.assertRaisesRegex(ValueError, "Narrow"):
+                self.packet()
+            p = self.packet(peer=TREASURY)
+            self.assertEqual(p["peers"], {TREASURY: 3})
+            self.assertEqual([r["direction"] for r in p["events"]], ["in", "out", "in"])
+        self.assertEqual(self.packet(peer=""), self.packet())
+        self.assertNotIn("peer", self.packet())
+        live = self.packet(peer=TREASURY, dataset="live", start="1", end="3")
+        self.assertEqual(live["events"], [])
+        self.assertEqual(live["peer"], TREASURY)
+        self.assertEqual(live["unscanned_blocks"], [[1, 3]])
+        self.assertEqual(live.pop("sha256"), digest(live))
+
+    def test_counterparty_links_preserve_range_and_download_scope(self):
+        with VisionServer(0, self.store) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                def get(path, expected=200):
+                    with closing(http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)) as conn:
+                        conn.request("GET", path)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, expected)
+                        return response.read().decode()
+
+                scope = f"?address={A}&dataset=synthetic&start=1100001&end=1100004"
+                pair = scope + "&peer=" + TREASURY
+                self.assertIn('/dossier' + pair.replace('&', '&amp;'), get('/dossier' + scope))
+                page = get('/dossier' + pair)
+                self.assertIn('/dossier' + scope.replace('&', '&amp;') + '">All counterparties', page)
+                for ext in (".json", ".csv"):
+                    self.assertIn('/dossier' + ext + pair.replace('&', '&amp;'), page)
+                packet = json.loads(get('/dossier.json' + pair))
+                rows = list(csv.DictReader(io.StringIO(get('/dossier.csv' + pair))))
+                for events in (packet["events"], rows):
+                    self.assertEqual([r["id"] for r in events], ["fixture:eth:1", "fixture:eth:4"])
+                self.assertEqual({a["asset"]: a["raw_net"] for a in packet["assets"]},
+                                 {TOKEN: "-12000000", "native:ETH": "2500000000000000000"})
+                for bad in (A, "invalid", TREASURY + "&peer=" + TREASURY):
+                    get("/dossier.json?peer=" + bad, 400)
+            finally:
+                server.shutdown()
+                thread.join()
+
     def test_directions_self_and_transaction(self):
         row=next(sample_events())
         with self.store.db() as db:
