@@ -1,6 +1,7 @@
 """Read-only, address-scoped flow analysis. Counts refer to indexed transfers, not trades."""
 from collections import Counter, defaultdict
 import csv
+from datetime import date
 from html import escape
 from io import StringIO
 from urllib.parse import urlencode
@@ -14,8 +15,8 @@ BOUNDARY = ("Indexed transfer flows only. Net observed flow is not a balance, sp
 
 
 def parse_scope(params):
-    if set(params) - {"address", "dataset", "start", "end", "peer", "asset", "tx"} or any(len(v) != 1 for v in params.values()):
-        raise ValueError("Use one value for each address, dataset, start, end, peer, asset and tx.")
+    if set(params) - {"address", "dataset", "start", "end", "peer", "asset", "tx", "day"} or any(len(v) != 1 for v in params.values()):
+        raise ValueError("Use one value for each address, dataset, start, end, peer, asset, tx and day.")
     def get(k, default):
         return params.get(k, [default])[0]
     address = normalize_address(get("address", DEMO_ADDRESS).strip())
@@ -41,7 +42,14 @@ def parse_scope(params):
     tx = get("tx", "").strip()
     if tx and not HASH.fullmatch(tx):
         raise ValueError("Enter a transaction hash with 0x and 64 hexadecimal digits.")
-    return address, ds, *bounds, peer or None, asset or None, tx.lower() or None
+    day = get("day", "")
+    if day:
+        try:
+            if date.fromisoformat(day).isoformat() != day:
+                raise ValueError
+        except ValueError:
+            raise ValueError("Use a UTC calendar day in YYYY-MM-DD form.") from None
+    return address, ds, *bounds, peer or None, asset or None, tx.lower() or None, day or None
 
 
 def coverage(intervals, first, last):
@@ -60,7 +68,7 @@ def coverage(intervals, first, last):
     return gaps
 
 
-def build(store, address, dataset, start, end, peer=None, asset=None, tx=None):
+def build(store, address, dataset, start, end, peer=None, asset=None, tx=None, day=None):
     lo,hi = 0 if start is None else start, 2**53-1 if end is None else end
     with store.db() as db:
         db.execute("BEGIN")
@@ -81,7 +89,12 @@ def build(store, address, dataset, start, end, peer=None, asset=None, tx=None):
         if tx is not None:
             tx_clause = "AND tx_hash=?"
             parties = (*parties, tx)
-        rows = db.execute(f"""SELECT * FROM events WHERE dataset=? AND ({match}) {asset_clause} {tx_clause}
+        day_clause = ""
+        if day is not None:
+            # Stored timestamps are UTC, as in the daily activity table.
+            day_clause = "AND substr(timestamp,1,10)=?"
+            parties = (*parties, day)
+        rows = db.execute(f"""SELECT * FROM events WHERE dataset=? AND ({match}) {asset_clause} {tx_clause} {day_clause}
             AND block_number BETWEEN ? AND ? ORDER BY block_number,id LIMIT ?""",
             (dataset, *parties, lo, hi, LIMIT+1)).fetchall()
         windows = db.execute("""SELECT from_block,to_block FROM scans WHERE address=?
@@ -116,6 +129,8 @@ def build(store, address, dataset, start, end, peer=None, asset=None, tx=None):
         packet["asset"] = asset
     if tx is not None:
         packet["tx"] = tx
+    if day is not None:
+        packet["day"] = day
     return {**packet,"sha256":digest(packet)}
 
 
@@ -146,6 +161,23 @@ def peer_csv(packet):
     return out.getvalue()
 
 
+def daily_csv(packet):
+    """One row per observed UTC day and asset. Self transfers do not affect net."""
+    totals = defaultdict(Counter)
+    for event in packet["events"]:
+        group = totals[event["timestamp"][:10], event["asset_id"]]
+        group["events"] += 1
+        group[event["direction"]] += int(event["raw_amount"])
+    out = StringIO(newline="")
+    writer = csv.writer(out)
+    writer.writerow(("dataset", "address", "day_utc", "asset_id", "events",
+                     "raw_in", "raw_out", "raw_self", "raw_net"))
+    for (day, asset), row in sorted(totals.items()):
+        writer.writerow((packet["dataset"], packet["address"], day, asset, row["events"],
+                         row["in"], row["out"], row["self"], row["in"] - row["out"]))
+    return out.getvalue()
+
+
 def render(p):
     def e(v): return escape(str(v), quote=True)
     def cell(value, link):
@@ -158,7 +190,7 @@ def render(p):
                 ''.join('<th scope="col">'+e(k)+'</th>' for k in headers)+'</tr></thead><tbody>'+
                 ''.join('<tr>'+''.join(cell(x, first_link if i == 0 else None) for i,x in enumerate(row))+'</tr>' for row in rows)+
                 '</tbody></table></div></section>')
-    scope = {k:p[k] for k in ("address","dataset","start","end","peer","asset","tx") if p.get(k) is not None}
+    scope = {k:p[k] for k in ("address","dataset","start","end","peer","asset","tx","day") if p.get(k) is not None}
     peer, asset = p.get("peer"), p.get("asset")
     url = urlencode(scope)
     def peer_link(value):
@@ -167,8 +199,10 @@ def render(p):
         return "/dossier?" + urlencode({**scope, "asset": value})
     def tx_link(value):
         return "/dossier?" + urlencode({**scope, "tx": value})
+    def day_link(value):
+        return "/dossier?" + urlencode({**scope, "day": value})
     links = []
-    for key, label in (("peer", "All counterparties"), ("asset", "All assets"), ("tx", "All transactions")):
+    for key, label in (("peer", "All counterparties"), ("asset", "All assets"), ("tx", "All transactions"), ("day", "All days")):
         if key in scope:
             query = urlencode({k:v for k,v in scope.items() if k != key})
             links.append('<a href="/dossier?'+e(query)+'">'+label+'</a>')
@@ -181,6 +215,7 @@ def render(p):
             '<label>Counterparty address (optional)<input name="peer" value="'+e(peer or "")+'"></label>'
             '<label>Asset (optional)<input name="asset" placeholder="Contract or native:ETH" value="'+e(asset or "")+'"></label>'
             '<label>Transaction hash (optional)<input name="tx" value="'+e(p.get("tx", ""))+'"></label>'
+            '<label>UTC day (optional)<input type="date" name="day" value="'+e(p.get("day", ""))+'"></label>'
             '<label>Evidence source<select name="dataset"><option value="synthetic"'+selected("synthetic")+'>Synthetic sample</option>'
             '<option value="live"'+selected("live")+'>Locally indexed chain</option></select></label>'
             +''.join('<label>'+k.capitalize()+' block<input type="number" min="0" step="1" name="'+k+'" value="'+
@@ -188,11 +223,13 @@ def render(p):
             '<button>Build dossier</button></form>'+clear+'<h2>'+e(p["dataset"].upper())+' · '+str(len(p["events"]))+
             ' transfers / '+str(len(p["transactions"]))+' transactions</h2><p><a href="/dossier.json?'+e(url)+
             '">Download evidence JSON</a> · <a href="/dossier.csv?'+e(url)+'">Download transfer CSV</a> · '
+            '<a href="/dossier-days.csv?'+e(url)+'">Download daily flows by asset (CSV)</a> · '
             '<a href="/dossier-peers.csv?'+e(url)+'">Download peer totals by asset (CSV, excludes self-transfers)</a></p>')
     html += table('Token flows (raw units)',('Asset','In','Out','Self','Net observed'),
                   ([a[k] for k in ('asset','raw_in','raw_out','raw_self','raw_net')] for a in p['assets']), None if asset else asset_link)
     html += table('Counterparties (addresses, not identities)',('Peer','Events'),p['peers'].items(), None if peer else peer_link)
-    html += table('Daily activity (UTC)',('Day','In','Out','Self'),([d,*[v.get(k,0) for k in ('in','out','self')]] for d,v in p['days'].items()))
+    html += table('Daily activity (UTC)',('Day','In','Out','Self'),([d,*[v.get(k,0) for k in ('in','out','self')]] for d,v in p['days'].items()),
+                  None if p.get('day') else day_link)
     html += table('Transaction drilldown',('Transaction hash','Indexed event IDs'),([k,', '.join(v)] for k,v in p['transactions'].items()),
                   None if p.get("tx") else tx_link)
     if p.get("tx"):
