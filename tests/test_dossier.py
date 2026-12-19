@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from app import VisionServer
-from dossier import build, coverage, event_csv, parse_scope, peer_csv, render
+from dossier import daily_csv, build, coverage, event_csv, parse_scope, peer_csv, render
 from store import Store, DEMO_ADDRESS as A, TOKEN, TREASURY, digest, sample_events
 
 
@@ -158,6 +158,32 @@ class Dossier(unittest.TestCase):
         self.assertEqual(a['raw_self'],str(2**255))
         self.assertEqual(a['raw_net'],'1875000000000000000')
         self.assertNotIn(A,p['peers'])
+    def test_day_applies_before_limit_and_survives_navigation(self):
+        with patch("dossier.LIMIT", 1):
+            packet = self.packet(day="2025-03-13")
+        self.assertEqual([e["id"] for e in packet["events"]], ["fixture:eth:3"])
+        self.assertIn("All days", render(packet))
+        self.assertIn("day=2025-03-13", render(self.packet()))
+        self.assertIn("/dossier-days.csv?", render(packet))
+        self.assertEqual(self.packet(day=""), self.packet())
+        self.assertEqual(self.packet(day="2025-03-13", asset="native:ETH")["events"], [])
+        self.assertEqual(self.packet(day="2025-03-13", dataset="live", start="2", end="5")["unscanned_blocks"], [[2,5]])
+        for bad in ("2025-02-29", "20250311", "2025-03-11T00:00"):
+            with self.assertRaises(ValueError):
+                self.packet(day=bad)
+
+    def test_daily_csv_keeps_self_and_mixed_assets_separate(self):
+        with self.store.db() as db:
+            for i, item in enumerate(list(sample_events())[1:3]):
+                self.store.insert_event(db, "synthetic", dict(item, id="same" + str(i), raw_amount="127",
+                    timestamp="2025-03-11T23:59:59Z", to_address=A))
+        rows = list(csv.DictReader(io.StringIO(daily_csv(self.packet(day="2025-03-11")))))
+        self.assertEqual(len(rows), 2)
+        indexed = {row["asset_id"]: row for row in rows}
+        self.assertEqual(indexed["native:ETH"]["raw_self"], "127")
+        self.assertEqual(indexed["native:ETH"]["raw_net"], "2500000000000000000")
+        self.assertEqual(indexed[TOKEN]["raw_net"], "127")
+
     def test_coverage(self):
         self.assertEqual(coverage([(1,6),(4,8),(11,12)],3,13),[[9,10],[13,13]])
         self.assertEqual(coverage([],0,0),[[0,0]])

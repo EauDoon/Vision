@@ -54,7 +54,7 @@ def workbench_url(target, received_target):
     # Static routes must be explicitly registered. Dynamic page aliases and
     # the API have their own dispatch rules and never fall back to static IO.
     if (url.path not in FILES and not url.path.startswith("/api/")
-            and url.path not in {"/replay", "/replay/packet.json", "/dossier", "/dossier.json", "/dossier.csv", "/dossier-peers.csv"}):
+            and url.path not in {"/replay", "/replay/packet.json", "/dossier", "/dossier.json", "/dossier.csv", "/dossier-peers.csv", "/dossier-days.csv"}):
         raise Problem(404, "Route not found.")
     return url
 
@@ -195,11 +195,13 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/watch/"):
             return watch_http.handle(self, path, url.query, write)
         db=self.server.store
-        if not write and path in {"/dossier", "/dossier.json", "/dossier.csv", "/dossier-peers.csv"}:
-            scope = dossier.parse_scope(parse_qs(url.query, keep_blank_values=True, max_num_fields=7))
+        if not write and path in {"/dossier", "/dossier.json", "/dossier.csv", "/dossier-peers.csv", "/dossier-days.csv"}:
+            scope = dossier.parse_scope(parse_qs(url.query, keep_blank_values=True, max_num_fields=8))
             packet = dossier.build(db, *scope)
             if path.endswith(".json"):
                 return self.json(200, packet, "vision-address-dossier.json")
+            if path == "/dossier-days.csv":
+                return self.send_data(200, dossier.daily_csv(packet).encode(), "text/csv; charset=utf-8", "vision-daily-flows.csv")
             if path == "/dossier-peers.csv":
                 return self.send_data(200, dossier.peer_csv(packet).encode(), "text/csv; charset=utf-8", "vision-peer-flows.csv")
             if path.endswith(".csv"):
