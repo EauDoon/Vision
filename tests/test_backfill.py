@@ -170,6 +170,42 @@ class BackfillTests(unittest.TestCase):
         self.assertFalse(_checkpoint(self.store, A, 10, 10))
         self.assertIsNone(self.store.search_export(A)['event_witnesses'][event['id']])
 
+    def test_plan_matches_resume_without_initializing_a_store(self):
+        with patch.dict('os.environ', {'VISION_RPC_URL': ''}):
+            path = Path(self.tmp.name) / 'planning #1.db'
+            args = [A, '--start', '10', '--end', '27', '--db', str(path), '--plan']
+            first = io.StringIO()
+            with contextlib.redirect_stdout(first):
+                self.assertEqual(main(args), 0)
+            self.assertEqual(len(json.loads(first.getvalue())['pending_windows']), 3)
+            self.assertFalse(path.exists())
+            db = Store(path)
+            db.record_scan(self.crawler(A, start=10, end=17))
+            db.record_scan(self.crawler(B, start=18, end=25))
+            original = path.read_bytes()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(main(args), 0)
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(json.loads(out.getvalue())['pending_windows'],
+                             [{'from_block': 18, 'to_block': 25}, {'from_block': 26, 'to_block': 27}])
+
+    def test_cap_skips_existing_windows_and_never_hides_a_failure(self):
+        self.run_fill(start=18, end=25)
+        self.crawler.calls.clear()
+        first = self.run_fill(max_new_windows=1)
+        self.assertEqual(first['status'], 'paused')
+        self.assertEqual(first['next_window'], {'from_block': 26, 'to_block': 27})
+        self.assertEqual(self.crawler.calls, [(A, 10, 17)])
+        self.crawler.fail_at, self.crawler.remaining_failures = 26, 1
+        self.assertEqual(self.run_fill(max_new_windows=1, retries=0)['status'], 'failed')
+        self.assertEqual(self.run_fill(max_new_windows=1)['status'], 'complete')
+        self.crawler.calls.clear()
+        self.assertEqual(self.run_fill(max_new_windows=1)['status'], 'complete')
+        self.assertEqual(self.crawler.calls, [])
+        with self.assertRaises(ValueError):
+            self.run_fill(max_new_windows=0)
+
     def test_cli_requires_operator_rpc(self):
         with patch.dict('os.environ',{'VISION_RPC_URL':''}), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
             main([A,'--start','10','--end','17'])

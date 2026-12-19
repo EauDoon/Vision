@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Inspect historical checkpoints offline with `backfill.py --plan`. Pause and resume after a chosen number of new windows with `--max-new-windows`.
+
 Separate fictional examples from live observations in the transfer ledger. Page past the first 100 matches and export the current page with its source filter.
 
 Preview an unsaved rule against observed transfers. Evaluate a single enabled rule on saved blocks without advancing the other rules.
