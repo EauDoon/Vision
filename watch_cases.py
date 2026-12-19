@@ -234,9 +234,12 @@ class Casework:
             db.executemany("INSERT INTO case_rule_blocks VALUES(?,?)", ((r["id"], height) for r in pending))
         return {"watch_id": watch_id, "matched": matched, "created": created}
 
-    def inbox(self, watch_id, status=None, before_id=None, limit=100):
+    def inbox(self, watch_id, status=None, before_id=None, limit=100, *, rule_id=None):
         before_id = _page(before_id, limit)
         where, args = ["a.watch_id=?"], [watch_id]
+        if rule_id is not None:
+            where.append("a.rule_id=?")
+            args.append(_id(rule_id))
         if status is not None:
             where.append("a.status=?")
             args.append(_choice(status, INBOX_STATES, "alert state"))
@@ -318,15 +321,28 @@ class Casework:
                 _history(db, case_id, "reopened" if status == "open" else "closed")
             return _case(db, case_id)
 
-    def cases(self, watch_id, before_id=None, limit=100):
+    def cases(self, watch_id, before_id=None, limit=100, *, status=None, q=None):
         before_id = _page(before_id, limit)
+        where, args = ["c.watch_id=?"], [watch_id]
+        if status is not None:
+            where.append("c.status=?")
+            args.append(_choice(status, ("open", "closed"), "case state"))
+        if before_id is not None:
+            where.append("c.id<?")
+            args.append(before_id)
+        if q is not None:
+            phrase = _text(q, "Search phrase", 120).casefold()
+            where.append("(instr(casefold(c.title), ?) > 0 OR EXISTS "
+                         "(SELECT 1 FROM case_history h WHERE h.case_id=c.id AND h.action='note' "
+                         "AND instr(casefold(h.text), ?) > 0))")
+            args.extend((phrase, phrase))
         with self.store.db() as db:
             db.execute("BEGIN")
             _scope(db, watch_id)
-            condition = "" if before_id is None else " AND id<?"
-            args = (watch_id, limit) if before_id is None else (watch_id, before_id, limit)
-            return [dict(r) for r in db.execute("SELECT * FROM watch_cases WHERE watch_id=?" + condition
-                                                + " ORDER BY id DESC LIMIT ?", args)]
+            if q is not None:
+                db.create_function("casefold", 1, str.casefold)
+            sql = "SELECT c.* FROM watch_cases c WHERE " + " AND ".join(where)
+            return [dict(r) for r in db.execute(sql + " ORDER BY c.id DESC LIMIT ?", (*args, limit))]
 
     def detail(self, case_id):
         with self.store.db() as db:

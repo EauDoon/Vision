@@ -59,10 +59,19 @@
         </form>
         <ul id="rules" class="records"></ul><button id="evaluate" type="button">Evaluate saved observations</button>
       </section>
-      <section class="panel"><div class="section-head"><h2>Alert inbox</h2><label>Status<select id="inbox-filter"><option value="">All alerts</option><option value="new">New</option><option value="reviewed">Reviewed</option><option value="dismissed">Dismissed</option></select></label></div>
+      <section class="panel"><h2>Alert inbox</h2>
+        <div class="fields"><label>Rule<select id="inbox-rule"><option value="">All rules</option></select></label>
+          <label>Status<select id="inbox-filter"><option value="">All alerts</option><option value="new">New</option><option value="reviewed">Reviewed</option><option value="dismissed">Dismissed</option></select></label></div>
         <ul id="alerts" class="records"></ul><button id="more-alerts" type="button" hidden>Load older alerts</button>
       </section>
-      <section class="panel"><h2>Investigations</h2><ul id="cases" class="records"></ul><button id="more-cases" type="button" hidden>Load older investigations</button>
+      <section class="panel"><h2>Investigations</h2>
+        <form class="fields" id="case-filters">
+          <label>Title or note<input id="case-search" type="search" maxlength="120" autocomplete="off"></label>
+          <label>Case status<select id="case-status"><option value="">All investigations</option><option value="open">Open</option><option value="closed">Closed</option></select></label>
+          <button type="submit">Search cases</button>
+          <button type="button" id="clear-search">Clear case filters</button>
+        </form>
+        <ul id="cases" class="records"></ul><button id="more-cases" type="button" hidden>Load older investigations</button>
         <article id="case-detail" hidden><div class="section-head"><h3 id="case-heading"></h3><a id="packet" download>Download case packet</a></div><p id="case-meta"></p>
         <details><summary>Hand off this case for review</summary><p>Download the case packet. Run the example from your Vision checkout after replacing the sender, purpose and question. Use an attached alert ID for each question.</p><pre id="handoff-example"></pre><p>The recipient needs the handoff file and Vision to verify the source and read the questions offline.</p></details>
         <details><summary>Compare two case exports offline</summary>
