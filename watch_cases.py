@@ -192,15 +192,38 @@ class Casework:
             db.execute("UPDATE case_rules SET enabled=? WHERE id=?", (enabled, _id(rule_id)))
             return _rule(db, rule_id)
 
+    def preview(self, watch_id, direction, asset, min_raw):
+        """Evaluate a draft over witnessed observations without advancing any cursor."""
+        draft = dict(direction=_choice(direction, DIRECTIONS, "direction"),
+                     asset=_asset(asset), min_raw=_amount(min_raw))
+        replay = self.collection.replay(_id(watch_id))
+        matches = []
+        for event in replay["events"]:
+            side = _direction(event, replay["address"])
+            if _matches(draft, side, event):
+                matches.append(dict(event_id=event["id"], block_number=event["block_number"],
+                                    direction=side, raw_amount=event["raw_amount"]))
+        return dict(watch_id=watch_id, predicate=draft, coverage=replay["coverage"], matches=matches)
+
+    def evaluate_rule(self, watch_id, rule_id):
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rule = _rule(db, rule_id)
+            if rule["watch_id"] != _id(watch_id) or not rule["enabled"]:
+                raise ValueError("Choose an enabled rule for this watch.")
+            return self.evaluate_in(db, watch_id, rule_id=rule_id)
+
     def evaluate(self, watch_id):
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             return self.evaluate_in(db, watch_id)
 
-    def evaluate_in(self, db, watch_id):
+    def evaluate_in(self, db, watch_id, *, rule_id=None):
         """Evaluate each observed block once per immutable predicate in the caller's transaction."""
         scope = _scope(db, watch_id)
         rules = [dict(r) for r in db.execute("SELECT * FROM case_rules WHERE watch_id=? AND enabled=1", (watch_id,))]
+        if rule_id is not None:
+            rules = [rule for rule in rules if rule["id"] == rule_id]
         seen = {(r[0], r[1]) for r in db.execute(
             "SELECT b.rule_id,b.block_number FROM case_rule_blocks b JOIN case_rules r ON b.rule_id=r.id "
             "WHERE r.watch_id=? AND r.enabled=1", (watch_id,))}

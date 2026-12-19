@@ -167,3 +167,28 @@ class WatchHTTP(unittest.TestCase):
         for bad in (query + "&q=x", queue + "&rule=1", f"cases/{wid}?status=new", f"cases/{wid}?q=+",
                     f"inbox/{wid}?rule=0", f"inbox/{wid}?q=archive", f"cases/{wid}?rule=1"):
             self.assertEqual(self.call(bad)[0], 400)
+
+    def test_unsaved_rule_preview_and_independent_evaluation(self):
+        wid = self.watch()
+        self.ok("advance", {"watch_id": wid})
+        draft = dict(watch_id=wid, direction="in", asset="native", min_raw="125000000000000000")
+        first = self.ok("preview", draft)
+        self.assertEqual(first["coverage"]["observed_blocks"], 4)
+        self.assertEqual([m["event_id"] for m in first["matches"]], ["fixture:eth:1"])
+        self.ok("advance", {"watch_id": wid})
+        both = self.ok("preview", draft)
+        self.assertEqual([m["event_id"] for m in both["matches"]], ["fixture:eth:1", "fixture:eth:5"])
+        self.assertEqual(self.ok(f"rules/{wid}"), [])
+        self.assertEqual(self.ok(f"inbox/{wid}"), [])
+        self.assertEqual(self.call("preview", dict(draft, min_raw="1.5"))[0], 400)
+        receipts = self.ok("rule", dict(draft, name="Receipts"))
+        self.ok("rule", dict(draft, direction="out", name="Outgoing"))
+        target = dict(watch_id=wid, rule_id=receipts["id"])
+        self.assertEqual(self.call("evaluate-rule", dict(target, watch_id=self.watch()))[0], 400)
+        self.ok("rule-state", dict(rule_id=receipts["id"], enabled=False))
+        self.assertEqual(self.call("evaluate-rule", target)[0], 400)
+        self.ok("rule-state", dict(rule_id=receipts["id"], enabled=True))
+        self.assertEqual(self.ok("evaluate-rule", target)["created"], 2)
+        self.assertEqual(self.ok("evaluate-rule", target)["created"], 0)
+        self.assertEqual({a["rule_id"] for a in self.ok(f"inbox/{wid}")}, {receipts["id"]})
+        self.assertEqual(self.ok("evaluate", {"watch_id": wid})["created"], 1)
