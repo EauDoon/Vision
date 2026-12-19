@@ -56,7 +56,9 @@
           <label>Asset<input id="asset" value="native" required placeholder="native or 0x token contract"></label>
           <label>Minimum raw amount<input id="min-raw" inputmode="numeric" value="1" pattern="[0-9]+" required></label>
           <button type="submit">Save rule</button>
+          <button id="preview-rule" type="button">Preview on saved blocks</button>
         </form>
+        <div id="draft-result" role="status" class="mono"></div>
         <ul id="rules" class="records"></ul><button id="evaluate" type="button">Evaluate saved observations</button>
       </section>
       <section class="panel"><h2>Alert inbox</h2>

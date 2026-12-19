@@ -106,6 +106,7 @@ function evidenceDetails(event) {
 }
 
 function drawWatch(changed) {
+  $("draft-result").replaceChildren();
   const c = watch.coverage;
   $("watch-heading").textContent = watch.name;
   $("rename").value = watch.name;
@@ -156,6 +157,15 @@ async function drawRules() {
       await drawRules();
       return "Rule updated.";
     }));
+    if (rule.enabled) {
+      item.append(button("Evaluate this rule", async () => {
+        const result = await api("evaluate-rule", {watch_id:watchId, rule_id:rule.id});
+        $("inbox-rule").value = String(rule.id);
+        $("inbox-filter").value = "";
+        await drawAlerts();
+        return rule.name + " · " + result.created + " new alerts. Showing this rule’s inbox.";
+      }));
+    }
     list.append(item);
   }
 }
@@ -367,9 +377,34 @@ listen("schedule-form","submit",async () => {
   return "Schedule saved.";
 });
 listen("replay-form","submit",replay);
+function draftRule() {
+  return {watch_id:watchId, direction:$("direction").value, asset:$("asset").value, min_raw:$("min-raw").value};
+}
+
+$("rule-form").addEventListener("input", () => $("draft-result").replaceChildren());
+listen("preview-rule","click",async () => {
+  const output = $("draft-result");
+  output.replaceChildren();
+  const result = await api("preview",draftRule());
+  const c = result.coverage;
+  output.append(el("p", result.matches.length + (result.matches.length === 1 ? " matching transfer across " : " matching transfers across ") + c.observed_blocks +
+    " of " + c.requested_blocks + " observed blocks. Unobserved blocks are excluded."));
+  if (result.matches.length) {
+    const details = el("details");
+    details.append(el("summary", "Inspect matches"));
+    const list = el("ul");
+    for (const row of result.matches) {
+      list.append(el("li", "Block " + row.block_number + " · " + row.direction + " · " +
+        row.raw_amount + " raw · " + row.event_id));
+    }
+    details.append(list);
+    output.append(details);
+  }
+  return "Preview only. No rule or alerts saved.";
+});
 listen("rule-form","submit",async () => {
-  await api("rule",{watch_id:watchId,name:$("rule-name").value,direction:$("direction").value,
-    asset:$("asset").value,min_raw:$("min-raw").value});
+  await api("rule",{...draftRule(),name:$("rule-name").value});
+  $("draft-result").replaceChildren();
   $("rule-name").value = "";
   await drawRules();
   return "Rule saved.";
