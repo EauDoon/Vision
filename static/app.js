@@ -110,7 +110,9 @@ function renderEvents(data, query) {
   $('ledger-table').hidden = !count;
   if (!count) {
     $('no-events').hidden = false;
-    $('no-events').textContent = query
+    $('no-events').textContent = data.start != null || data.end != null || data.direction
+      ? 'No indexed transfers match these filters. Clear filters to search the wider index.'
+      : query
       ? ((data.labels || []).length ? 'A label matches this search, but no transfers match in the local index.' : 'No matching transfers in the local index.') +
         ' Clear the search to see all indexed records, or try another address.'
       : 'The local index contains no transfers. Import a supported block window to add evidence.';
@@ -122,9 +124,19 @@ function renderEvents(data, query) {
   updateExportAvailability();
 }
 
+const ledgerFilters = ['start', 'end', 'direction'];
+function resetLedgerFilters() {
+  $('ledger-source').value = '';
+  for (const key of ledgerFilters) $('ledger-' + key).value = '';
+}
+
 function searchParams(query, after) {
   const params = new URLSearchParams({q:query});
   if ($('ledger-source').value) params.set('dataset', $('ledger-source').value);
+  for (const key of ledgerFilters) {
+    const value = $('ledger-' + key).value.trim();
+    if (value) params.set(key, value);
+  }
   if (after) params.set('after', after);
   return params.toString();
 }
@@ -136,7 +148,9 @@ async function search(query, trail = []) {
   $('coverage').textContent = 'Reading the local transfer index…';
   $('ledger-table').setAttribute('aria-busy', 'true');
   try {
-    const data = await request('/api/search?' + searchParams(query, trail.at(-1)));
+    const params = searchParams(query, trail.at(-1));
+    const data = await request('/api/search?' + params);
+    if (serial === state.searchSerial) state.params = params;
     if (serial !== state.searchSerial) return;
     state.trail = trail;
     renderEvents(data, query);
@@ -173,7 +187,7 @@ async function labels(query = '') {
       button.type = 'button';
       button.setAttribute('aria-label', 'Inspect transfers for ' + label.name);
       button.addEventListener('click', () => {
-        $('ledger-source').value = '';
+        resetLedgerFilters();
         $('query').value = label.address;
         $('crawl-address').value = label.address;
         location.hash = 'explore';
@@ -351,7 +365,7 @@ $('load-demo').addEventListener('click', event => busy(event.currentTarget, asyn
   if (serial !== state.searchSerial || input !== $('query').value) return;
   const address = state.status.demo_address;
   if (!address) throw new Error('The server has not supplied a sample address.');
-  $('ledger-source').value = '';
+  resetLedgerFilters();
   $('query').value = address;
   await search(address);
 }));
@@ -377,7 +391,7 @@ $('crawl-form').addEventListener('submit', event => {
       output.textContent = 'Indexed ' + (result.events ?? 0) + ' events from blocks ' + result.from_block +
         '–' + result.to_block + '. ' + (result.coverage || 'Coverage applies to this window.');
       if (state.searchSerial === searchAtStart) {
-        $('ledger-source').value = '';
+        resetLedgerFilters();
         $('query').value = address;
         await search(address);
       }
@@ -419,7 +433,7 @@ async function download(path, filename) {
 
 function updateExportAvailability() {
   if (state.query === null) return;
-  const edited = $('query').value.trim() !== state.query;
+  const edited = searchParams($('query').value.trim(), state.snapshot?.after) !== state.params;
   $('export-search').disabled = !state.snapshot || edited;
   $('previous-page').disabled = $('next-page').disabled = !state.snapshot || edited;
   const help = $('export-help');
@@ -429,6 +443,11 @@ function updateExportAvailability() {
   else help.hidden = true;
 }
 $('query').addEventListener('input', updateExportAvailability);
+for (const key of ledgerFilters) $('ledger-' + key).addEventListener('input', updateExportAvailability);
+$('ledger-reset').addEventListener('click', () => {
+  resetLedgerFilters();
+  search($('query').value.trim());
+});
 $('ledger-source').addEventListener('change', () => search($('query').value.trim()));
 $('next-page').addEventListener('click', () => {
   if (state.snapshot?.next_after) search(state.query, [...state.trail, state.snapshot.next_after]);
@@ -440,12 +459,12 @@ $('export').addEventListener('click',e=>busy(e.currentTarget,async()=>{await dow
 $('export-search').addEventListener('click', event => busy(event.currentTarget, async () => {
   const serial = state.searchSerial;
   const query = state.query;
-  if (!state.snapshot || query !== $('query').value.trim()) return;
+  if (!state.snapshot || searchParams($('query').value.trim(), state.snapshot.after) !== state.params) return;
   try {
     const response = await downloadResponse('/api/search-export?' + searchParams(query, state.snapshot.after));
     const body = await response.text();
     const evidence = JSON.parse(body);
-    if (serial !== state.searchSerial || query !== $('query').value.trim()) return;
+    if (serial !== state.searchSerial || searchParams($('query').value.trim(), state.snapshot?.after) !== state.params) return;
     // Both snapshots come from the same canonical JSON encoder in the local API.
     if (evidence.query !== query || JSON.stringify(evidence.snapshot) !== JSON.stringify(state.snapshot)) {
       state.snapshot = null;
