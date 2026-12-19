@@ -65,6 +65,14 @@ Run `python3 replay_compare.py --compare-observations before.json after.json` to
 
 Check `skipped` before interpreting an empty `changes` list. Only complete observations of the same block hash count toward `compared`. Missing or partial observations and different block hashes are listed separately with both decision labels. Skipping a comparison never implies a count of zero.
 
+### Track retries across captures
+
+Run `python3 replay_compare.py --attempt-history first.json retry.json later.json` with 2 to 20 saved captures. A skipped window and a failed connection can both yield `unavailable`. The history distinguishes them, including a retry that happened between two skipped windows.
+
+The six provider and block pairs each have one `history` entry per file in argument order. Match positions with the times and digests in `captures`. Each entry shows the recorded attempt flag, recorded stage and rebuilt decision. A missing or invalid flag is `null`. If the observation identifies a different window, the flag and stage are both `null`. Read the decision before relying on a recorded stage. A `complete` stage alone does not establish a complete observation.
+
+`transitions` counts adjacent changes in any of those three fields, once per pair of entries. Timestamps, error text and row contents alone do not count. Use `--compare-observations` to inspect row changes.
+
 ### Capture sources and static reports
 
 The operators publish keyless endpoints. The host override applies to this capture command and permits Automata's public endpoint. [Allnodes PublicNode](https://ethereum.publicnode.com/) · [Automata 1RPC network table](https://docs.1rpc.io/using-the-web3-api/networks)
