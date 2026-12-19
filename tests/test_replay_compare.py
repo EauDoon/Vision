@@ -272,6 +272,39 @@ class ReplayComparisonTests(unittest.TestCase):
                                       capture_output=True, text=True)
             self.assertEqual(verified.returncode, 0, verified.stderr + verified.stdout)
 
+    def test_cli_compares_provider_decisions_in_input_order(self):
+        before = json.loads(replay_compare.CAPTURE_PATH.read_bytes())
+        after = copy.deepcopy(before)
+        before["providers"][1]["blocks"][0] = observed(self.references[FIRST])
+        after["providers"][0]["blocks"][2] = observed(self.references[EMPTY])
+        after["providers"].reverse()
+        with tempfile.TemporaryDirectory() as directory:
+            left, right = Path(directory) / "before.json", Path(directory) / "after.json"
+            left.write_text(json.dumps(before), encoding="utf-8")
+            right.write_text(json.dumps(after), encoding="utf-8")
+
+            def compare(*paths):
+                return subprocess.run([sys.executable, str(ROOT / "replay_compare.py"), "--compare-captures", *paths],
+                                      cwd=directory, capture_output=True, text=True)
+
+            result = compare(left, right)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["compared"], 6)
+            unavailable = {"decision": "unavailable", "observed_count": None}
+            self.assertEqual(report["changes"], [
+                {"source": "publicnode", "block": EMPTY, "before": unavailable,
+                 "after": {"decision": "verified_zero", "observed_count": 0}},
+                {"source": "1rpc", "block": FIRST, "before": {"decision": "matched", "observed_count": 2},
+                 "after": unavailable},
+            ])
+            self.assertEqual(json.loads(compare(left, left).stdout)["changes"], [])
+            self.assertEqual(compare(left, right, "--verify", right).returncode, 2)
+            right.write_text("{}", encoding="utf-8")
+            refused = compare(left, right)
+            self.assertEqual(refused.returncode, 1)
+            self.assertEqual(refused.stdout, "")
+
     def test_export_is_deterministic_offline_and_sources_remain_separate(self):
         with patch("socket.create_connection", side_effect=AssertionError("offline replay contacted a host")):
             packet = replay_compare.build_packet()
