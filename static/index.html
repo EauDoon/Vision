@@ -58,6 +58,18 @@
                 <option value="synthetic">Fictional examples only</option>
               </select>
             </label>
+            <label>Account direction
+              <select id="ledger-direction">
+                <option value="">Any direction</option>
+                <option value="in">Incoming</option>
+                <option value="out">Outgoing</option>
+                <option value="self">Self only</option>
+              </select>
+            </label>
+            <label>First block<input form="search-form" id="ledger-start" inputmode="numeric" size="10" maxlength="16"></label>
+            <label>Last block<input form="search-form" id="ledger-end" inputmode="numeric" size="10" maxlength="16"></label>
+            <button form="search-form" type="submit" class="text-button">Apply filters</button>
+            <button id="ledger-reset" type="button" class="text-button">Clear filters</button>
             <button id="previous-page" type="button" class="text-button" hidden>Previous page</button>
             <button id="next-page" type="button" class="text-button" hidden>Next page</button>
           </div>

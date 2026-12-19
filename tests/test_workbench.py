@@ -46,6 +46,18 @@ class Workbench(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_window_and_direction_apply_before_paging_and_export(self):
+        params = "?dataset=synthetic&q=" + DEMO_ADDRESS + "&start=1100002&end=1100004"
+        for suffix, expected in [("", [4, 3, 2]), ("&direction=in", [3]),
+                                 ("&direction=out", [4, 2]), ("&direction=self", [])]:
+            status, result = self.req("/api/search" + params + suffix)
+            self.assertEqual(status, 200)
+            self.assertEqual([e["block_number"]-1100000 for e in result["events"]], expected)
+            self.assertEqual(self.req("/api/search-export" + params + suffix)[1]["snapshot"], result)
+        for bad in ("?direction=in&q=ETH", "?start=4&end=3", "?start=-1",
+                    params + "&after=synthetic:fixture:eth:6"):
+            self.assertEqual(self.req("/api/search" + bad)[0], 400)
+
     def test_01_static_is_served_not_workspace_files(self):
         for path,token in [('/','Vision'),('/static/app.js','/api/search'),('/static/style.css','body')]:
             code,data=self.req(path,raw=True)

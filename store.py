@@ -180,12 +180,12 @@ class Store:
             return {key: db.execute("SELECT COUNT(*) FROM "+table).fetchone()[0]
                     for key,table in (("events","events"),("labels","labels"),("crawls","scans"))}
 
-    def search(self, q, *, dataset=None, after=None):
+    def search(self, q, *, dataset=None, after=None, start=None, end=None, direction=None):
         with self.db() as db:
             db.execute("BEGIN")
-            return self._search(db, q, dataset, after)
+            return self._search(db, q, dataset, after, start, end, direction)
 
-    def _search(self, db, q, dataset, after):
+    def _search(self, db, q, dataset, after, start, end, direction):
         if dataset not in (None, "synthetic", "live"):
             raise ValueError("Choose a fictional or live dataset.")
         if not isinstance(q, str) or len(q)>180:
@@ -213,6 +213,27 @@ class Store:
         if dataset:
             where += " AND dataset=?"
             args.append(dataset)
+        bounds = {}
+        for field, value, operator in (("start", start, ">="), ("end", end, "<=")):
+            if value is None:
+                continue
+            if not re.fullmatch(r"[0-9]{1,16}", str(value)) or int(value) >= 2**53:
+                raise ValueError("Choose nonnegative integer block heights.")
+            bounds[field] = int(value)
+            where += " AND block_number " + operator + " ?"
+            args.append(int(value))
+        if bounds.get("start", 0) > bounds.get("end", 2**53-1):
+            raise ValueError("The first block cannot follow the last.")
+        if direction is not None:
+            if not ADDRESS.fullmatch(q) or direction not in ("in", "out", "self"):
+                raise ValueError("Choose in, out or self with an exact account address.")
+            # IS NOT includes a missing recipient on an outbound transfer.
+            where += {
+                "in": " AND to_address=? AND from_address IS NOT ?",
+                "out": " AND from_address=? AND to_address IS NOT ?",
+                "self": " AND from_address=? AND to_address=?",
+            }[direction]
+            args.extend([q, q])
         if after is not None:
             source, _, event_id = after.partition(":")
             anchor = db.execute("SELECT timestamp FROM events" + where + " AND dataset=? AND id=?",
@@ -232,6 +253,9 @@ class Store:
         page = dict(events=rows[:100], truncated=len(rows)>100, labels=labels, identifiers=identifiers, coverage=COVERAGE)
         if dataset:
             page["dataset"] = dataset
+        page.update(bounds)
+        if direction:
+            page["direction"] = direction
         if after:
             page["after"] = after
         if page["truncated"]:
@@ -278,10 +302,10 @@ class Store:
         with self.db() as db:
             return [json.loads(r[0]) for r in db.execute("SELECT record FROM scans ORDER BY id DESC LIMIT ?",(limit,))]
 
-    def search_export(self, q, *, dataset=None, after=None):
+    def search_export(self, q, *, dataset=None, after=None, start=None, end=None, direction=None):
         with self.db() as db:
             db.execute("BEGIN")
-            page = self._search(db, q, dataset, after)
+            page = self._search(db, q, dataset, after, start, end, direction)
             relevant = {}
             witnesses = {}
             def add(row):
