@@ -5,7 +5,7 @@ from html import escape
 from io import StringIO
 from urllib.parse import urlencode
 
-from chain import normalize_address
+from chain import HASH, normalize_address
 from store import DEMO_ADDRESS, digest
 
 LIMIT = 2000
@@ -14,8 +14,8 @@ BOUNDARY = ("Indexed transfer flows only. Net observed flow is not a balance, sp
 
 
 def parse_scope(params):
-    if set(params) - {"address", "dataset", "start", "end", "peer", "asset"} or any(len(v) != 1 for v in params.values()):
-        raise ValueError("Use one value for each address, dataset, start, end, peer and asset.")
+    if set(params) - {"address", "dataset", "start", "end", "peer", "asset", "tx"} or any(len(v) != 1 for v in params.values()):
+        raise ValueError("Use one value for each address, dataset, start, end, peer, asset and tx.")
     def get(k, default):
         return params.get(k, [default])[0]
     address = normalize_address(get("address", DEMO_ADDRESS).strip())
@@ -38,7 +38,10 @@ def parse_scope(params):
     asset = get("asset", "").strip()
     if asset and asset != "native:ETH":
         asset = normalize_address(asset)
-    return address, ds, *bounds, peer or None, asset or None
+    tx = get("tx", "").strip()
+    if tx and not HASH.fullmatch(tx):
+        raise ValueError("Enter a transaction hash with 0x and 64 hexadecimal digits.")
+    return address, ds, *bounds, peer or None, asset or None, tx.lower() or None
 
 
 def coverage(intervals, first, last):
@@ -57,11 +60,11 @@ def coverage(intervals, first, last):
     return gaps
 
 
-def build(store, address, dataset, start, end, peer=None, asset=None):
+def build(store, address, dataset, start, end, peer=None, asset=None, tx=None):
     lo,hi = 0 if start is None else start, 2**53-1 if end is None else end
     with store.db() as db:
         db.execute("BEGIN")
-        # Apply both filters before the limit, even on a busy address.
+        # Apply all filters before the limit, even on a busy address.
         if peer is None:
             match = "from_address=? OR to_address=?"
             parties = (address, address)
@@ -74,7 +77,11 @@ def build(store, address, dataset, start, end, peer=None, asset=None):
         elif asset is not None:
             asset_clause = "AND contract=?"
             parties = (*parties, asset)
-        rows = db.execute(f"""SELECT * FROM events WHERE dataset=? AND ({match}) {asset_clause}
+        tx_clause = ""
+        if tx is not None:
+            tx_clause = "AND tx_hash=?"
+            parties = (*parties, tx)
+        rows = db.execute(f"""SELECT * FROM events WHERE dataset=? AND ({match}) {asset_clause} {tx_clause}
             AND block_number BETWEEN ? AND ? ORDER BY block_number,id LIMIT ?""",
             (dataset, *parties, lo, hi, LIMIT+1)).fetchall()
         windows = db.execute("""SELECT from_block,to_block FROM scans WHERE address=?
@@ -107,6 +114,8 @@ def build(store, address, dataset, start, end, peer=None, asset=None):
         packet["peer"] = peer
     if asset is not None:
         packet["asset"] = asset
+    if tx is not None:
+        packet["tx"] = tx
     return {**packet,"sha256":digest(packet)}
 
 
@@ -116,6 +125,24 @@ def event_csv(packet):
     writer = csv.DictWriter(out,fieldnames=cols,extrasaction="ignore")
     writer.writeheader()
     writer.writerows(packet["events"])
+    return out.getvalue()
+
+
+def peer_csv(packet):
+    """Summarize each distinct counterparty and asset without mixing units."""
+    totals = defaultdict(Counter)
+    for event in packet["events"]:
+        if event["direction"] == "self":
+            continue
+        group = totals[event["peer"] or "no recipient", event["asset_id"]]
+        group["events"] += 1
+        group[event["direction"]] += int(event["raw_amount"])
+    out = StringIO(newline="")
+    writer = csv.writer(out)
+    writer.writerow(("dataset", "address", "peer", "asset_id", "events", "raw_in", "raw_out", "raw_net"))
+    for (peer, asset), row in sorted(totals.items()):
+        writer.writerow((packet["dataset"], packet["address"], peer, asset, row["events"],
+                         row["in"], row["out"], row["in"] - row["out"]))
     return out.getvalue()
 
 
@@ -131,15 +158,17 @@ def render(p):
                 ''.join('<th scope="col">'+e(k)+'</th>' for k in headers)+'</tr></thead><tbody>'+
                 ''.join('<tr>'+''.join(cell(x, first_link if i == 0 else None) for i,x in enumerate(row))+'</tr>' for row in rows)+
                 '</tbody></table></div></section>')
-    scope = {k:p[k] for k in ("address","dataset","start","end","peer","asset") if p.get(k) is not None}
+    scope = {k:p[k] for k in ("address","dataset","start","end","peer","asset","tx") if p.get(k) is not None}
     peer, asset = p.get("peer"), p.get("asset")
     url = urlencode(scope)
     def peer_link(value):
         return "/dossier?" + urlencode({**scope, "peer": value})
     def asset_link(value):
         return "/dossier?" + urlencode({**scope, "asset": value})
+    def tx_link(value):
+        return "/dossier?" + urlencode({**scope, "tx": value})
     links = []
-    for key, label in (("peer", "All counterparties"), ("asset", "All assets")):
+    for key, label in (("peer", "All counterparties"), ("asset", "All assets"), ("tx", "All transactions")):
         if key in scope:
             query = urlencode({k:v for k,v in scope.items() if k != key})
             links.append('<a href="/dossier?'+e(query)+'">'+label+'</a>')
@@ -151,18 +180,25 @@ def render(p):
             '<p>'+e(BOUNDARY)+'</p><form method="get" action="/dossier"><label>Exact Ethereum address<input required name="address" value="'+e(p["address"])+'"></label>'
             '<label>Counterparty address (optional)<input name="peer" value="'+e(peer or "")+'"></label>'
             '<label>Asset (optional)<input name="asset" placeholder="Contract or native:ETH" value="'+e(asset or "")+'"></label>'
+            '<label>Transaction hash (optional)<input name="tx" value="'+e(p.get("tx", ""))+'"></label>'
             '<label>Evidence source<select name="dataset"><option value="synthetic"'+selected("synthetic")+'>Synthetic sample</option>'
             '<option value="live"'+selected("live")+'>Locally indexed chain</option></select></label>'
             +''.join('<label>'+k.capitalize()+' block<input type="number" min="0" step="1" name="'+k+'" value="'+
                      (str(p[k]) if p[k] is not None else '')+'"></label>' for k in ('start','end'))+
             '<button>Build dossier</button></form>'+clear+'<h2>'+e(p["dataset"].upper())+' · '+str(len(p["events"]))+
             ' transfers / '+str(len(p["transactions"]))+' transactions</h2><p><a href="/dossier.json?'+e(url)+
-            '">Download evidence JSON</a> · <a href="/dossier.csv?'+e(url)+'">Download transfer CSV</a></p>')
+            '">Download evidence JSON</a> · <a href="/dossier.csv?'+e(url)+'">Download transfer CSV</a> · '
+            '<a href="/dossier-peers.csv?'+e(url)+'">Download peer totals by asset (CSV, excludes self-transfers)</a></p>')
     html += table('Token flows (raw units)',('Asset','In','Out','Self','Net observed'),
                   ([a[k] for k in ('asset','raw_in','raw_out','raw_self','raw_net')] for a in p['assets']), None if asset else asset_link)
     html += table('Counterparties (addresses, not identities)',('Peer','Events'),p['peers'].items(), None if peer else peer_link)
     html += table('Daily activity (UTC)',('Day','In','Out','Self'),([d,*[v.get(k,0) for k in ('in','out','self')]] for d,v in p['days'].items()))
-    html += table('Transaction drilldown',('Transaction hash','Indexed event IDs'),([k,', '.join(v)] for k,v in p['transactions'].items()))
+    html += table('Transaction drilldown',('Transaction hash','Indexed event IDs'),([k,', '.join(v)] for k,v in p['transactions'].items()),
+                  None if p.get("tx") else tx_link)
+    if p.get("tx"):
+        html += table('Selected transfers', ('Event', 'Block', 'Direction', 'Peer', 'Asset', 'Raw amount'),
+                      ([r['id'], r['block_number'], r['direction'], r['peer'] or '—', r['asset_id'], r['raw_amount']]
+                       for r in p['events']))
     gaps=p['unscanned_blocks']
     html += '<h2>Coverage</h2><p>'+str(p['scan_windows'])+' overlapping address scan windows. '+(
         'Coverage gaps require the live dataset and both range endpoints.' if gaps is None else
