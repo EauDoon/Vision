@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Focus the alert inbox on one rule and triage status. Find open or closed investigations by a phrase in their titles or notes across all pages.
+
 Open a transaction in the local address dossier to inspect and export its transfers. Download per-asset counterparty totals without regrouping the event CSV.
 
 Isolate one token contract or native ETH in the local address dossier and both downloads. Keep a counterparty or block range selected while switching assets.

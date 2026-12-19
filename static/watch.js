@@ -10,6 +10,7 @@ let currentCase = null;
 let busy = false;
 let lastAlert = null;
 let lastCase = null;
+let casePhrase = "";
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -124,6 +125,9 @@ function drawWatch(changed) {
     "Schedule paused. Scheduled collection runs while this local server is open.";
   coverage($("coverage"), c);
   if (changed) {
+    $("inbox-filter").value = $("inbox-rule").value = "";
+    $("case-filters").reset();
+    casePhrase = "";
     $("seek-start").value = watch.start;
     $("seek-end").value = watch.end;
     $("replay-output").replaceChildren();
@@ -136,6 +140,11 @@ function drawWatch(changed) {
 
 async function drawRules() {
   const rows = await api("rules/" + watchId);
+  const filter = $("inbox-rule");
+  const selected = filter.value;
+  filter.replaceChildren(new Option("All rules", ""), ...rows.map(rule =>
+    new Option(rule.name + (rule.enabled ? "" : " (paused)"), String(rule.id))));
+  filter.value = selected;
   const list = $("rules");
   list.replaceChildren();
   if (!rows.length) list.append(el("li", "No rules saved for this watch.", "empty"));
@@ -171,6 +180,7 @@ function inlineForm(label, actionName, submit) {
 async function drawAlerts(append = false) {
   const query = new URLSearchParams();
   if ($("inbox-filter").value) query.set("status", $("inbox-filter").value);
+  if ($("inbox-rule").value) query.set("rule", $("inbox-rule").value);
   if (append && lastAlert) query.set("before", lastAlert);
   const rows = await api("inbox/" + watchId + "?" + query);
   const list = $("alerts");
@@ -224,10 +234,14 @@ async function drawAlerts(append = false) {
 }
 
 async function drawCases(append = false) {
-  const rows = await api("cases/" + watchId + (append && lastCase ? "?before=" + lastCase : ""));
+  const query = new URLSearchParams();
+  if (casePhrase) query.set("q", casePhrase);
+  if ($("case-status").value) query.set("status", $("case-status").value);
+  if (append && lastCase) query.set("before", lastCase);
+  const rows = await api("cases/" + watchId + "?" + query);
   const list = $("cases");
   if (!append) list.replaceChildren();
-  if (!rows.length && !append) list.append(el("li", "No investigations for this watch.", "empty"));
+  if (!rows.length && !append) list.append(el("li", "No investigations match this view.", "empty"));
   for (const row of rows) {
     const item = el("li");
     item.append(button("#" + row.id + " · " + row.title + " · " + row.status, () => selectCase(row.id)));
@@ -366,12 +380,24 @@ listen("evaluate","click",async () => {
   return result.created + " new alerts from saved observations.";
 });
 listen("inbox-filter","change",() => drawAlerts());
+listen("inbox-rule","change",() => drawAlerts());
+async function searchCases() {
+  casePhrase = $("case-search").value.trim();
+  await drawCases();
+}
+listen("case-filters","submit",searchCases);
+listen("case-status","change",searchCases);
+listen("clear-search","click",async () => {
+  $("case-filters").reset();
+  await searchCases();
+});
 listen("more-alerts","click",() => drawAlerts(true));
 listen("more-cases","click",() => drawCases(true));
 listen("note-form","submit",async () => {
   await api("note",{case_id:caseId,text:$("case-note").value});
   $("case-note").value = "";
   await showCase();
+  if (casePhrase) await drawCases();
   return "Case note added.";
 });
 listen("case-state","click",async () => {

@@ -140,3 +140,30 @@ class WatchHTTP(unittest.TestCase):
         self.assertEqual(withheld["next_block"], 1100000)
         self.assertEqual(withheld["coverage"]["observed_blocks"], 0)
         self.assertEqual(self.ok(f"inbox/{wid}"), [])
+
+    def test_rule_queue_and_literal_case_search(self):
+        wid = self.watch()
+        for name in ("First", "Second"):
+            rule = self.ok("rule", dict(watch_id=wid, name=name, asset="native", direction="any", min_raw="1"))
+        self.ok("advance", {"watch_id": wid})
+        self.ok("rule-state", dict(rule_id=rule["id"], enabled=False))
+        alerts = self.ok(f"inbox/{wid}")
+        matches = [a["id"] for a in alerts if a["rule_id"] == rule["id"]]
+        queue = f"inbox/{wid}?rule={rule['id']}&status=new"
+        self.assertEqual(len(matches), 2)
+        self.assertEqual([a["id"] for a in self.ok(queue)], matches)
+        self.assertEqual([a["id"] for a in self.ok(queue + f"&before={matches[0]}")], matches[1:])
+        self.ok("triage", dict(alert_id=matches[0], status="reviewed"))
+        self.assertEqual([a["id"] for a in self.ok(queue)], matches[1:])
+        case = self.ok("open", dict(alert_id=matches[0], title="Archive"))
+        for _ in range(2):
+            self.ok("note", dict(case_id=case["id"], text="Straße 20%_A"))
+        self.ok("case-state", dict(case_id=case["id"], status="closed"))
+        self.ok("open", dict(alert_id=matches[1], title="Straße 20XA"))
+        query = f"cases/{wid}?q=STRASSE+20%25_a"
+        self.assertEqual([r["id"] for r in self.ok(query)], [case["id"]])
+        self.assertEqual(self.ok(query + "&status=open"), [])
+        self.assertEqual(self.ok(query + "&status=closed"), self.ok(f"cases/{wid}?q=archive"))
+        for bad in (query + "&q=x", queue + "&rule=1", f"cases/{wid}?status=new", f"cases/{wid}?q=+",
+                    f"inbox/{wid}?rule=0", f"inbox/{wid}?q=archive", f"cases/{wid}?rule=1"):
+            self.assertEqual(self.call(bad)[0], 400)
