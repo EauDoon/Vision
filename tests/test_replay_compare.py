@@ -305,6 +305,49 @@ class ReplayComparisonTests(unittest.TestCase):
             self.assertEqual(refused.returncode, 1)
             self.assertEqual(refused.stdout, "")
 
+    def test_cli_observation_diff_compares_rows_independently_of_decision(self):
+        def row(index, amount):
+            return dict(log_index=index, raw_amount=amount, contract="0x" + "11" * 20,
+                        from_address=VAULT, to_address=OTHER_ADDRESS, tx_hash=OTHER_HASH)
+
+        before = {"schema": "vision/provider-capture@1", "scope": self.v12["scope"],
+                  "source_mode": "public_rpc", "captured_at": "2026-11-20T08:00:00Z",
+                  "providers": [{"id": key, "name": name, "endpoint": endpoint,
+                                 "blocks": [observed(ref, rows=[]) for ref in self.v12["blocks"]]}
+                                for key, name, endpoint in replay_compare.capture_providers.PROVIDERS]}
+        after = copy.deepcopy(before)
+        before["providers"][0]["blocks"][0] = observed(self.references[FIRST], rows=[row(1, "10"), row(2, "20")])
+        newer = after["providers"][0]["blocks"]
+        newer[0] = observed(self.references[FIRST], rows=[row(3, "20"), row(1, "11")])
+        after["providers"].reverse()
+        self.assertEqual(replay_compare.compare_captures(before, after)["changes"], [])
+        with tempfile.TemporaryDirectory() as directory:
+            left, right = Path(directory) / "before.json", Path(directory) / "after.json"
+            left.write_text(json.dumps(before), encoding="utf-8")
+            right.write_text(json.dumps(after), encoding="utf-8")
+            args = [sys.executable, str(ROOT / "replay_compare.py"), "--compare-observations", left, right]
+            result = subprocess.run(args, cwd=directory, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["compared"], 6)
+            change, = report["changes"]
+            self.assertEqual((change["source"], change["block"]), ("publicnode", FIRST))
+            self.assertEqual(change["removed"], [row(2, "20")])
+            self.assertEqual(change["added"], [row(3, "20")])
+            self.assertEqual(change["changed"], [
+                {"log_index": 1, "fields": {"raw_amount": {"before": "10", "after": "11"}}}])
+            mixed = subprocess.run([*args, "--compare-captures", left, right], capture_output=True)
+            self.assertEqual(mixed.returncode, 2)
+        newer[0] = observed(self.references[FIRST], rows=[row(2, "20"), row(1, "10")])
+        self.assertEqual(replay_compare.compare_observations(before, after)["changes"], [])
+        newer[0]["count"] = 0
+        newer[1] = observed(self.references[SECOND], rows=[], block_hash=OTHER_HASH)
+        partial = replay_compare.compare_observations(before, after)
+        self.assertEqual(partial["changes"], [])
+        self.assertEqual(partial["compared"], 4)
+        self.assertEqual([item["block"] for item in partial["skipped"]], [FIRST, SECOND])
+        self.assertEqual(partial["skipped"][0]["after_decision"], "incomplete")
+
     def test_export_is_deterministic_offline_and_sources_remain_separate(self):
         with patch("socket.create_connection", side_effect=AssertionError("offline replay contacted a host")):
             packet = replay_compare.build_packet()
