@@ -61,6 +61,10 @@ Run `python3 replay_compare.py --compare-captures before.json after.json` with t
 
 The JSON report identifies each capture by its time and digest. It compares all six provider and block pairs and lists only changes in the decision label. A count of zero is distinct from an unavailable count (`null`). Read the label alongside the count because an incomplete observation may include a partial count. An empty `changes` list means the decisions agree. Use the individual packets to inspect differences in witnesses, amounts or timing. Fixture and diagnostic rows stay outside this comparison.
 
+Run `python3 replay_compare.py --compare-observations before.json after.json` to see changes in the observed rows themselves. Two captures can have the same count and both disagree with the archive while reporting different amounts. The report pairs each provider and block, then matches rows by block-wide log index. It lists removed and added rows and shows both values for each changed field. A moved index appears as a removal and an addition. Raw amounts remain decimal strings.
+
+Check `skipped` before interpreting an empty `changes` list. Only complete observations of the same block hash count toward `compared`. Missing or partial observations and different block hashes are listed separately with both decision labels. Skipping a comparison never implies a count of zero.
+
 ### Capture sources and static reports
 
 The operators publish keyless endpoints. The host override applies to this capture command and permits Automata's public endpoint. [Allnodes PublicNode](https://ethereum.publicnode.com/) · [Automata 1RPC network table](https://docs.1rpc.io/using-the-web3-api/networks)

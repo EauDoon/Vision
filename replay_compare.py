@@ -381,18 +381,62 @@ def compare_captures(before, after):
             "compared": len(left), "changes": changes}
 
 
+def compare_observations(before, after):
+    """Compare complete observations only where log indices share a block identity."""
+    def windows(packet):
+        return {(source["id"], block["block_number"]): block
+                for source in packet["sources"] if source["kind"] == "public_capture"
+                for block in source["blocks"]}
+
+    first, second = build_packet(before), build_packet(after)
+    left, right = windows(first), windows(second)
+    changes, skipped = [], []
+    complete = {"matched", "verified_zero", "disagreement"}
+    for key, old in left.items():
+        new = right[key]
+        pair = {"source": key[0], "block": key[1],
+                "before_decision": old["decision"], "after_decision": new["decision"]}
+        if old["decision"] not in complete or new["decision"] not in complete:
+            skipped.append({**pair, "reason": "Incomplete or unavailable observation."})
+            continue
+        if old["observed"]["block_hash"] != new["observed"]["block_hash"]:
+            skipped.append({**pair, "reason": "Different block hashes."})
+            continue
+        previous = _index_rows(old["observed"]["rows"], "Before")
+        current = _index_rows(new["observed"]["rows"], "After")
+        removed = [previous[i] for i in sorted(previous.keys() - current.keys())]
+        added = [current[i] for i in sorted(current.keys() - previous.keys())]
+        changed = []
+        for i in sorted(previous.keys() & current.keys()):
+            fields = {field: {"before": previous[i][field], "after": current[i][field]}
+                      for field in archive.ROW_FIELDS if previous[i][field] != current[i][field]}
+            if fields:
+                changed.append({"log_index": i, "fields": fields})
+        if added or removed or changed:
+            changes.append({**pair, "block_hash": old["observed"]["block_hash"],
+                            "removed": removed, "added": added, "changed": changed})
+    return {"schema": "vision/replay-observation-changes@1",
+            "before": first["capture"], "after": second["capture"],
+            "compared": len(left) - len(skipped), "skipped": skipped, "changes": changes}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", type=Path, metavar="FILE", help="Verify an exported comparison packet offline.")
     parser.add_argument("--capture", type=Path, metavar="FILE", help="Use this separately supplied provider capture.")
-    parser.add_argument("--compare-captures", type=Path, nargs=2, metavar=("BEFORE", "AFTER"),
-                        help="Report changed provider decisions across two saved captures, in argument order.")
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument("--compare-observations", type=Path, nargs=2, metavar=("BEFORE", "AFTER"),
+                            help="Report row changes in complete observations of the same block offline.")
+    comparison.add_argument("--compare-captures", type=Path, nargs=2, metavar=("BEFORE", "AFTER"),
+                            help="Report changed provider decisions across two saved captures, in argument order.")
     args = parser.parse_args(argv)
-    if args.compare_captures and (args.capture or args.verify):
-        parser.error("--compare-captures takes two files and cannot be combined with --capture or --verify")
+    paths = args.compare_captures or args.compare_observations
+    if paths and (args.capture or args.verify):
+        parser.error("Comparisons take two files and cannot be combined with --capture or --verify")
     try:
-        if args.compare_captures:
-            report = compare_captures(*(read_json(path) for path in args.compare_captures))
+        if paths:
+            compare = compare_captures if args.compare_captures else compare_observations
+            report = compare(*(read_json(path) for path in paths))
             print(json.dumps(report, indent=2))
             return 0
         capture = read_json(args.capture) if args.capture else None
