@@ -55,6 +55,14 @@ python3 app.py --replay-capture capture.json
 
 An unsuccessful public capture writes its evidence and exits with status 1. The other commands work offline with that file. The dashboard server accepts the capture path at startup and uses that snapshot until restart. A verifier given the same capture can reproduce the decisions. Establishing who collected an independently supplied file requires its provenance.
 
+### Compare two saved captures
+
+Run `python3 replay_compare.py --compare-captures before.json after.json` with two provider capture files. The command rebuilds each replay offline against the pinned archive. Argument order defines the direction, even if the timestamps are identical.
+
+The JSON report identifies each capture by its time and digest. It compares all six provider and block pairs and lists only changes in the decision label. A count of zero is distinct from an unavailable count (`null`). Read the label alongside the count because an incomplete observation may include a partial count. An empty `changes` list means the decisions agree. Use the individual packets to inspect differences in witnesses, amounts or timing. Fixture and diagnostic rows stay outside this comparison.
+
+### Capture sources and static reports
+
 The operators publish keyless endpoints. The host override applies to this capture command and permits Automata's public endpoint. [Allnodes PublicNode](https://ethereum.publicnode.com/) · [Automata 1RPC network table](https://docs.1rpc.io/using-the-web3-api/networks)
 
 For a static copy of the bundled comparison, run `python3 publish_report.py --output vision-site` with a new output directory. To give a reviewer the comparison from your saved capture, use the same capture for export and verification.
