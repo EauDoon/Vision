@@ -23,6 +23,7 @@
     <section class="panel" aria-labelledby="list-title">
       <div class="section-head"><h2 id="list-title">Watchlist</h2><button id="refresh" type="button">Refresh workspace</button></div>
       <label for="watches">Saved watch</label><select id="watches"><option value="">Choose a watch</option></select>
+      <p id="workload" aria-live="polite"></p>
       <details id="new-watch"><summary>Create a watch</summary>
         <form id="watch-form" class="fields">
           <label>Watch name<input id="watch-name" required maxlength="80" placeholder="e.g. Treasury receipts"></label>
@@ -50,6 +51,13 @@
       </section>
       <section class="panel"><h2>Alert rules</h2>
         <p>Amounts use the token’s smallest unit. Choose a single asset per rule. New windows are evaluated on collection.</p>
+        <form id="copy-rules" hidden>
+          <p>Copy all rules from another watch of the same source type. Enabled rules apply at the next collection. Existing alerts and evidence stay with the original watch.</p>
+          <div class="row">
+            <label>Copy rules from<select id="copy-source" required></select></label>
+            <button type="submit">Copy rules here</button>
+          </div>
+        </form>
         <form id="rule-form" class="fields">
           <label>Rule name<input id="rule-name" maxlength="80" required placeholder="Large incoming ETH"></label>
           <label>Transfer direction<select id="direction"><option value="in">Incoming</option><option value="out">Outgoing</option><option value="self">Self-transfer</option><option value="any">Any direction</option></select></label>
