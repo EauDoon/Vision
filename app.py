@@ -210,12 +210,13 @@ class Handler(BaseHTTPRequestHandler):
                 rpc_configured=bool(self.server.rpc_url),demo_address=DEMO_ADDRESS,boundary=BOUNDARY))
         if not write and path in ("/api/search","/api/search-export"):
             qs = parse_qs(url.query, keep_blank_values=True, strict_parsing=True, max_num_fields=4)
-            if set(qs) - {"q"} or len(qs.get("q", [])) > 1:
-                raise Problem(400, "Use one q parameter for a search.")
-            q = qs.get("q", [""])[0]
+            if set(qs) - {"q", "dataset", "after"} or any(len(values) != 1 for values in qs.values()):
+                raise Problem(400, "Use each search parameter once.")
+            filters = {key: values[0] for key, values in qs.items()}
+            filters.setdefault("q", "")
             if path.endswith("export"):
-                return self.json(200,db.search_export(q),"vision-index-extract.json")
-            return self.json(200,db.search(q))
+                return self.json(200, db.search_export(**filters), "vision-index-extract.json")
+            return self.json(200, db.search(**filters))
         if not write and path=="/api/scans":
             return self.json(200,{"scans":db.scans()})
         if not write and path == "/api/transfer-review":

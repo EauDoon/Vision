@@ -256,3 +256,36 @@ class Workbench(unittest.TestCase):
                 self.assertEqual(stopped.exception.code, 1)
                 self.assertTrue(stderr.getvalue().startswith('Cannot start Vision: '))
                 self.assertNotIn('Traceback', stderr.getvalue())
+
+    def test_search_source_and_cursor_apply_to_the_same_export(self):
+        from store import sample_events
+        sample = next(sample_events())
+        account = "0x" + "ef" * 20
+        source = dict(sample, to_address=account, timestamp="2026-06-12T00:00:00Z")
+        with self.store.db() as db:
+            for i in range(103):
+                Store.insert_event(db, "live", dict(source, id=f"local:{i:03d}"))
+            Store.insert_event(db, "synthetic", dict(source, id="same-time"))
+        query = "q=" + account
+        live = query + "&dataset=live"
+        first = self.req("/api/search?" + live)[1]
+        self.assertEqual(len(first["events"]), 100)
+        self.assertTrue(first["truncated"])
+        with self.store.db() as db:
+            Store.insert_event(db, "live", dict(source, id="new", timestamp="2026-06-13T00:00:00Z"))
+        suffix = "&after=" + quote(first["next_after"])
+        tail = self.req("/api/search?" + live + suffix)[1]
+        self.assertEqual([row["id"] for row in tail["events"]], ["local:100", "local:101", "local:102"])
+        self.assertFalse(tail["truncated"])
+        self.assertEqual(self.req("/api/search-export?" + live + suffix)[1]["snapshot"], tail)
+        mixed = self.req("/api/search?" + query + suffix)[1]
+        self.assertEqual(mixed["events"][-1]["dataset"], "synthetic")
+        fictional = query + "&dataset=synthetic"
+        download = self.req("/api/search-export?" + fictional)[1]
+        self.assertEqual([row["id"] for row in download["snapshot"]["events"]], ["same-time"])
+        self.assertEqual(download["event_witnesses"], {})
+        self.assertEqual(download["crawl_windows"], [])
+        for route in ("/api/search?", "/api/search-export?"):
+            for invalid in (fictional + suffix, live + "&dataset=synthetic", "after=", "after=live:missing",
+                            "dataset=reference", "q=UNIT" + suffix):
+                self.assertEqual(self.req(route + invalid)[0], 400)

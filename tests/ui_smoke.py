@@ -79,6 +79,28 @@ def exercise_index_states(page, expect, base):
     assert data["query"] == ""
     assert data["snapshot"] == page.request.get(base + "/api/search?q=").json()
 
+    page.locator("#ledger-source").select_option("live")
+    expect(page.locator("#no-events")).to_be_visible()
+    # Shorten only the first page. The next page and export use the actual local index.
+    scoped = base + "/api/search?q=&dataset=synthetic"
+    first = page.request.get(scoped).json()
+    first.update(events=first["events"][:1], truncated=True, next_after="synthetic:" + first["events"][0]["id"])
+    page.route(scoped, lambda route: route.fulfill(json=first))
+    page.locator("#ledger-source").select_option("synthetic")
+    expect(page.locator("#event-rows tr")).to_have_count(1)
+    page.locator("#next-page").click()
+    expect(page.locator("#event-rows tr")).to_have_count(5)
+    with page.expect_download() as older:
+        export.click()
+    snapshot = json.loads(Path(older.value.path()).read_text())["snapshot"]
+    assert snapshot["after"] == first["next_after"] and snapshot["dataset"] == "synthetic"
+    assert len(snapshot["events"]) == 5
+    page.locator("#previous-page").click()
+    expect(page.locator("#event-rows tr")).to_have_count(1)
+    page.unroute(scoped)
+    page.locator("#ledger-source").select_option("")
+    expect(page.locator("#event-rows tr")).to_have_count(6)
+
     # A provider-availability fixture enables the normal import button. The
     # actual loopback server still has RPC off and returns its real 503 response.
     status = page.request.get(base + "/api/status").json()
