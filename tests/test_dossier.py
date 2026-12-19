@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from app import VisionServer
-from dossier import build, coverage, event_csv, parse_scope, render
+from dossier import build, coverage, event_csv, parse_scope, peer_csv, render
 from store import Store, DEMO_ADDRESS as A, TOKEN, TREASURY, digest, sample_events
 
 
@@ -118,6 +118,35 @@ class Dossier(unittest.TestCase):
             finally:
                 server.shutdown()
                 thread.join()
+
+    def test_transaction_links_scope_and_multi_event_transaction(self):
+        first = next(sample_events())
+        tx = first["tx_hash"]
+        with self.store.db() as db:
+            self.store.insert_event(db, 'synthetic', dict(first, id='log:1', contract=TOKEN,
+                                    asset="UNIT", log_index=1, raw_amount="42"))
+        with patch('dossier.LIMIT', 2):
+            p = self.packet(tx='0x' + tx[2:].upper())
+        self.assertEqual(p['tx'], tx)
+        self.assertEqual(p['transactions'][tx], ['fixture:eth:1', 'log:1'])
+        self.assertEqual(self.packet(tx=tx, asset=TOKEN)['events'][0]['raw_amount'], '42')
+        self.assertIn('All transactions', render(p))
+        self.assertIn('Selected transfers', render(p))
+        self.assertEqual(self.packet(tx=''), self.packet())
+        for values in (['wrong'], [tx, tx]):
+            with self.assertRaises(ValueError):
+                parse_scope({'tx': values})
+
+    def test_peer_totals_keep_raw_units_separate_and_omit_self(self):
+        first = next(sample_events())
+        with self.store.db() as db:
+            self.store.insert_event(db, 'synthetic', dict(first, id='self', from_address=A, to_address=A))
+        rows = list(csv.DictReader(io.StringIO(peer_csv(self.packet()))))
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(sum(int(row["events"]) for row in rows), 6)
+        treasury = {r["asset_id"]: r["raw_net"] for r in rows if r["peer"] == TREASURY}
+        self.assertEqual(treasury, {"native:ETH": "2625000000000000000", TOKEN: "-12000000"})
+        self.assertEqual(len(list(csv.DictReader(io.StringIO(peer_csv(self.packet(dataset="live")))))), 0)
 
     def test_directions_self_and_transaction(self):
         row=next(sample_events())
