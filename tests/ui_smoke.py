@@ -832,7 +832,20 @@ def exercise_atlas_and_matrix(page, expect, base):
     expect(cards).to_have_count(1)
     expect(cards.first.locator("summary").first).to_be_focused()
     assert cards.first.evaluate("(card) => card.open")
+    restore = page.get_by_role("button", name="Return to previous filters")
+    second = page.locator("#matrix tbody tr").first.locator("button").first
+    second.press("Enter")
+    page.get_by_text("Compare sources side by side", exact=True).click()
+    restore.press("Enter")
+    expect(second).to_be_focused()
+    expect(restore).to_be_hidden()
+    with page.expect_download() as returned:
+        page.locator("#download-selection").click()
+    assert json.loads(Path(returned.value.path()).read_text()) == export
+    second.click()
+    expect(restore).to_be_visible()
     page.locator("#show-diagnostics").check()
+    expect(restore).to_be_hidden()
     expect(page.locator("#matrix tbody tr")).to_have_count(4)
     page.get_by_role("button", name="Clear filters").click()
     expect(page.locator("#matrix tbody tr")).to_have_count(3)
