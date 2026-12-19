@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Isolate one token contract or native ETH in the local address dossier and both downloads. Keep a counterparty or block range selected while switching assets.
+
 Filter an address dossier and both downloads by counterparty. The optional `peer` address filters transfers in both directions before the event limit. Scan coverage stays tied to the original address.
 
 Track skipped windows, retries and stage changes across 2 to 20 saved captures with `--attempt-history`.

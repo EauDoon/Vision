@@ -45,6 +45,41 @@ class Dossier(unittest.TestCase):
         self.assertEqual(live["unscanned_blocks"], [[1, 3]])
         self.assertEqual(live.pop("sha256"), digest(live))
 
+    def test_asset_scope_before_limit_and_empty_coverage(self):
+        with patch("dossier.LIMIT", 3):
+            native = self.packet(asset="native:ETH")
+            token = self.packet(asset=TOKEN)
+        self.assertEqual([e["block_number"] for e in native["events"]], [1100001, 1100002, 1100005])
+        self.assertEqual([e["block_number"] for e in token["events"]], [1100003, 1100004, 1100006])
+        self.assertEqual(token["assets"], [{"asset": TOKEN, "events": 3, "raw_in": "48000000",
+                         "raw_out": "19250000", "raw_self": "0", "raw_net": "28750000"}])
+        self.assertEqual(len(token["days"]), 3)
+        self.assertEqual(len(token["transactions"]), 3)
+        self.assertEqual(token["peers"][TREASURY], 1)
+        self.assertEqual(self.packet(asset=""), self.packet())
+        self.assertNotIn("asset", self.packet())
+        empty = self.packet(asset="0x" + "AB" * 20, dataset="live", start="0", end="3")
+        self.assertEqual(empty["asset"], "0x" + "ab" * 20)
+        self.assertEqual(empty["unscanned_blocks"], [[0, 3]])
+        self.assertEqual(empty["events"], [])
+        self.assertEqual(empty.pop("sha256"), digest(empty))
+        for values in (["UNIT"], [TOKEN, "native:ETH"]):
+            with self.assertRaises(ValueError):
+                parse_scope({"asset": values})
+
+    def test_asset_and_peer_links_preserve_each_other(self):
+        scope = f"address={A}&amp;dataset=synthetic&amp;start=1100001&amp;end=1100005"
+        pair = scope + "&amp;peer=" + TREASURY
+        token = scope + "&amp;asset=" + TOKEN
+        both = pair + "&amp;asset=" + TOKEN
+        bounds = dict(start="1100001", end="1100005")
+        self.assertIn('/dossier?' + both, render(self.packet(peer=TREASURY, **bounds)))
+        page = render(self.packet(peer=TREASURY, asset=TOKEN, **bounds))
+        self.assertIn('/dossier?' + pair + '">All assets', page)
+        self.assertIn('/dossier?' + token + '">All counterparties', page)
+        for ext in (".json", ".csv"):
+            self.assertIn('/dossier' + ext + '?' + both, page)
+
     def test_counterparty_links_preserve_range_and_download_scope(self):
         with VisionServer(0, self.store) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -70,6 +105,14 @@ class Dossier(unittest.TestCase):
                     self.assertEqual([r["id"] for r in events], ["fixture:eth:1", "fixture:eth:4"])
                 self.assertEqual({a["asset"]: a["raw_net"] for a in packet["assets"]},
                                  {TOKEN: "-12000000", "native:ETH": "2500000000000000000"})
+                selected = pair + "&asset=" + TOKEN
+                packet = json.loads(get('/dossier.json' + selected))
+                rows = list(csv.DictReader(io.StringIO(get('/dossier.csv' + selected))))
+                for events in (packet["events"], rows):
+                    self.assertEqual([r["id"] for r in events], ["fixture:eth:4"])
+                self.assertEqual(packet["asset"], TOKEN)
+                self.assertEqual(packet["peer"], TREASURY)
+                get('/dossier.csv' + selected + '&asset=native:ETH', 400)
                 for bad in (A, "invalid", TREASURY + "&peer=" + TREASURY):
                     get("/dossier.json?peer=" + bad, 400)
             finally:
