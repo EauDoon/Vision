@@ -670,15 +670,57 @@ def read_packet(path):
     return packet
 
 
+def _flows(case):
+    """Reconcile linked events once even when several predicates matched a transfer."""
+    events, totals = {}, {}
+    for alert in sorted(case["alerts"], key=lambda a: a["id"]):
+        event_id = alert["event_id"]
+        if event_id in events:
+            events[event_id]["alert_ids"].append(alert["id"])
+            continue
+        row = {key: alert[key] for key in ("event_id", "block_number", "asset", "direction", "raw_amount")}
+        events[event_id] = {**row, "alert_ids": [alert["id"]]}
+        amounts = totals.setdefault(row["asset"], {"in": 0, "out": 0, "self": 0})
+        amounts[row["direction"]] += int(row["raw_amount"])
+    assets = [{"asset": key, "in_raw": str(value["in"]), "out_raw": str(value["out"]),
+               "self_raw": str(value["self"]), "net_raw": str(value["in"] - value["out"])}
+              for key, value in sorted(totals.items())]
+    return {"scope": "Linked transfers only. Dismissed alerts remain linked. Coverage describes the entire watch.",
+            "alert_count": len(case["alerts"]), "event_count": len(events), "assets": assets,
+            "events": sorted(events.values(), key=lambda e: (e["block_number"], e["event_id"]))}
+
+
+def _timeline(case):
+    """Interleave the recorded UTC times while preserving each stream's identifiers."""
+    rows = [{"stream": "case", **entry} for entry in case["history"]]
+    for alert in case["alerts"]:
+        rows.extend({"stream": "triage", "alert_id": alert["id"], "event_id": alert["event_id"], **entry}
+                    for entry in alert["triage"])
+    for row in rows:
+        row["at"] = row["at"].replace("+00:00", "Z")
+    rows.sort(key=lambda r: (r["at"], r["stream"], r["id"]))
+    return {"order": "Recorded UTC seconds. Ties sorted by stream and ID do not imply causality.",
+            "entries": rows}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Check the checksum, evidence links, and scope of a saved Vision case.")
     parser.add_argument("--verify", required=True, metavar="FILE")
+    parser.add_argument("--report", choices=("flows", "timeline"),
+                        help="Print JSON for linked transfers or the complete case and alert history, including notes.")
     args = parser.parse_args(argv)
     try:
-        checksum = read_packet(args.verify)["sha256"]
+        packet = read_packet(args.verify)
     except (OSError, ValueError, RecursionError):
         parser.exit(1, "Case verification failed. Check the file, packet checksum and internal evidence.\n")
-    print(f"Verified case packet {checksum}")
+    if args.report:
+        case = packet["case"]
+        result = _flows(case) if args.report == "flows" else _timeline(case)
+        print(json.dumps({"schema": f"vision/watch-case-{args.report}@1", "packet_sha256": packet["sha256"],
+                          "watch": case["watch"], "case_id": case["id"], "coverage": case["coverage"], **result},
+                         indent=2))
+    else:
+        print(f"Verified case packet {packet['sha256']}")
     return 0
 
 
