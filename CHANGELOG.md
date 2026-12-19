@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Compare observed rows from two saved captures offline, including changed amounts when both decision labels stay the same.
+
 Compare two saved provider captures offline to see which block decisions changed and the counts on each side.
 
 Return to the original filtered comparisons after visiting several cells in the replay matrix. The restored downloads use that original selection.
