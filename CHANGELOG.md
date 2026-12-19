@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Filter an address dossier and both downloads by counterparty. The optional `peer` address filters transfers in both directions before the event limit. Scan coverage stays tied to the original address.
+
 Track skipped windows, retries and stage changes across 2 to 20 saved captures with `--attempt-history`.
 
 Compare observed rows from two saved captures offline, including changed amounts when both decision labels stay the same.
