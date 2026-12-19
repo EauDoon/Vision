@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Compare two saved provider captures offline to see which block decisions changed and the counts on each side.
+
 Return to the original filtered comparisons after visiting several cells in the replay matrix. The restored downloads use that original selection.
 
 Reuse the filters from an older selection on a new replay packet. Reviewers must choose to rerun the filters, and the new results use only the open packet.
