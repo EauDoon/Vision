@@ -949,6 +949,49 @@ def _triage_queue(alerts):
             "follow_up": tasks}
 
 
+def _counterparties(alerts):
+    """Count a transfer once but retain links to every case that raised it."""
+    groups, events = {}, {}
+    for alert in sorted(alerts, key=lambda a: (a["block_number"], a["event_id"], a["id"])):
+        key = alert["event_id"]
+        if key not in events:
+            side, evidence = alert["direction"], alert["evidence"]
+            peer = None if side == "self" else evidence["from_address" if side == "in" else "to_address"]
+            kind = "self" if side == "self" else "address" if peer else "missing recipient"
+            group = groups.setdefault((alert["asset"], kind, peer), {
+                "asset": alert["asset"], "peer": peer, "kind": kind, "events": [],
+                "in_raw": 0, "out_raw": 0, "self_raw": 0,
+            })
+            group[side + "_raw"] += int(alert["raw_amount"])
+            events[key] = dict(event_id=key, block_number=alert["block_number"], direction=side,
+                               raw_amount=alert["raw_amount"], links=[])
+            group["events"].append(events[key])
+        events[key]["links"].append(dict(alert_id=alert["id"], case_id=alert["case_id"]))
+    for group in groups.values():
+        group["net_raw"] = str(group["in_raw"] - group["out_raw"])
+        for field in ("in_raw", "out_raw", "self_raw"):
+            group[field] = str(group[field])
+    return dict(scope="Linked transfers only, including dismissed alerts. Addresses do not establish identity.",
+                event_count=len(events), alert_count=len(alerts), counterparties=list(groups.values()))
+
+
+def _rework(alerts):
+    """Use recorded sequence order, including transitions within the same second."""
+    changes = []
+    for alert in alerts:
+        rows = alert["triage"]
+        for prior, step in zip(rows, rows[1:]):
+            if prior["status"] == "new" or prior["status"] == step["status"]:
+                continue
+            changes.append(dict(case_id=alert["case_id"], alert_id=alert["id"], event_id=alert["event_id"],
+                                transition_id=step["id"], at=step["at"], current=alert["status"],
+                                from_status=prior["status"], to_status=step["status"],
+                                kind="reopened" if step["status"] == "new" else "reversed"))
+    reopened = sum(row["kind"] == "reopened" for row in changes)
+    return dict(reopened=reopened, reversed=len(changes) - reopened,
+                changes=sorted(changes, key=lambda row: row["transition_id"]))
+
+
 def _case_report(packets, mode):
     """Combine verified exports only when the watch and observation scope agree."""
     ordered = sorted(packets, key=lambda p: p["case"]["id"])
@@ -963,7 +1006,10 @@ def _case_report(packets, mode):
     fixture = {e["id"]: e for e in sample_events()} if watch["source"] == "synthetic" else {}
     _verify_links(cases, fixture, _verify_coverage(watch, coverage, fixture))
     alerts = [alert for case in cases for alert in case["alerts"]]
-    report = _flows({"alerts": alerts}) if mode == "flows" else _triage_queue(alerts)
+    if mode == "flows":
+        report = _flows({"alerts": alerts})
+    else:
+        report = {"triage": _triage_queue, "counterparties": _counterparties, "rework": _rework}[mode](alerts)
     sources = [{"case_id": p["case"]["id"], "packet_sha256": p["sha256"],
                 "alert_ids": [a["id"] for a in p["case"]["alerts"]]} for p in ordered]
     return {"schema": f"vision/watch-set-{mode}@1", "watch": watch, "coverage": coverage,
@@ -974,18 +1020,18 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Check the checksum, evidence links, and scope of a saved Vision case.")
     parser.add_argument("--verify", required=True, metavar="FILE")
     parser.add_argument("--with-case", action="append", default=[], metavar="FILE",
-                        help="Include another case from the same watch in flows or triage (up to three).")
-    parser.add_argument("--report", choices=("flows", "timeline", "triage"),
-                        help="Print linked transfers, the timeline with notes, or flags for missing or mixed reviews.")
+                        help="Include another case from the same watch for any report except timeline (up to three).")
+    parser.add_argument("--report", choices=("flows", "timeline", "triage", "counterparties", "rework"),
+                        help="Show flows, counterparty totals, a timeline, open decisions or past review changes.")
     args = parser.parse_args(argv)
-    if args.with_case and (len(args.with_case) > 3 or args.report not in ("flows", "triage")):
-        parser.error("Choose flows or triage and up to three additional cases.")
+    if args.with_case and (len(args.with_case) > 3 or args.report in (None, "timeline")):
+        parser.error("Choose a report other than timeline and up to three additional cases.")
     try:
         packet = read_packet(args.verify)
         others = [read_packet(path) for path in args.with_case]
     except (OSError, ValueError, RecursionError):
         parser.exit(1, "Case verification failed. Check the file, packet checksum and internal evidence.\n")
-    if others or args.report == "triage":
+    if others or args.report in ("triage", "counterparties", "rework"):
         try:
             result = _case_report([packet, *others], args.report)
         except ValueError as exc:

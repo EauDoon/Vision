@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Reconcile counterparties across linked case exports and find reopened or reversed review decisions.
+
 Compare flows for one counterparty across two windows and see exact per-block changes across unequal spans.
 
 Find saved transfers missed by all enabled rules or matched by several, and locate watches with unevaluated blocks before alerts appear.
