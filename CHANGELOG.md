@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Find observed fictional transfers absent from case exports and calculate the minimum opening quantity for each asset in order.
+
 Model an additional fictional sale across FIFO lots and diagnose the first inventory shortfall when source events are omitted.
 
 Review transfers in a UTC time interval and rank one asset by exact raw amounts across pages and exports.
