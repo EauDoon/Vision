@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Model a price correction in the fictional FIFO example or reconcile a shorter period with its opening and closing lots.
+
 Find watches with new alerts or open cases and reuse a watch’s rules on another watch of the same source type.
 
 Triage selected alerts together or open one investigation with multiple linked alerts in a single operation.
