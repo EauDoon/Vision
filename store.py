@@ -180,12 +180,13 @@ class Store:
             return {key: db.execute("SELECT COUNT(*) FROM "+table).fetchone()[0]
                     for key,table in (("events","events"),("labels","labels"),("crawls","scans"))}
 
-    def search(self, q, *, dataset=None, after=None, start=None, end=None, direction=None):
+    def search(self, q, *, dataset=None, after=None, start=None, end=None, direction=None,
+               peer=None, asset=None, min_raw=None, max_raw=None):
         with self.db() as db:
             db.execute("BEGIN")
-            return self._search(db, q, dataset, after, start, end, direction)
+            return self._search(db, q, dataset, after, start, end, direction, peer, asset, min_raw, max_raw)
 
-    def _search(self, db, q, dataset, after, start, end, direction):
+    def _search(self, db, q, dataset, after, start, end, direction, peer, asset, min_raw, max_raw):
         if dataset not in (None, "synthetic", "live"):
             raise ValueError("Choose a fictional or live dataset.")
         if not isinstance(q, str) or len(q)>180:
@@ -234,6 +235,37 @@ class Store:
                 "self": " AND from_address=? AND to_address=?",
             }[direction]
             args.extend([q, q])
+        if peer is not None:
+            if (not ADDRESS.fullmatch(q) or not isinstance(peer, str) or not ADDRESS.fullmatch(peer)
+                    or peer.lower() == q or direction == "self"):
+                raise ValueError("Use two different account addresses for a bilateral search.")
+            peer = peer.lower()
+            where += " AND ((from_address=? AND to_address=?) OR (from_address=? AND to_address=?))"
+            args.extend([q, peer, peer, q])
+            bounds["peer"] = peer
+        if asset is not None:
+            if asset == "native":
+                where += " AND contract IS NULL"
+            elif isinstance(asset, str) and ADDRESS.fullmatch(asset):
+                asset = asset.lower()
+                where += " AND contract=?"
+                args.append(asset)
+            else:
+                raise ValueError("Choose native or an exact token contract address.")
+            bounds["asset"] = asset
+        for field, raw, op in (("min_raw", min_raw, ">="), ("max_raw", max_raw, "<=")):
+            if raw is None:
+                continue
+            if (asset is None or not isinstance(raw, str) or not re.fullmatch(r"0|[1-9][0-9]{0,77}", raw)
+                    or int(raw) >= 2**256):
+                raise ValueError("Choose an asset and use unsigned decimal raw amounts without leading zeros.")
+            # Canonical unsigned decimal strings sort by length and then digits.
+            # SQLite numeric casts and JavaScript numbers would round large values.
+            where += " AND (length(raw_amount),raw_amount) " + op + " (?,?)"
+            args.extend([len(raw), raw])
+            bounds[field] = raw
+        if min_raw is not None and max_raw is not None and int(min_raw) > int(max_raw):
+            raise ValueError("The minimum amount cannot exceed the maximum.")
         if after is not None:
             source, _, event_id = after.partition(":")
             anchor = db.execute("SELECT timestamp FROM events" + where + " AND dataset=? AND id=?",
@@ -302,10 +334,11 @@ class Store:
         with self.db() as db:
             return [json.loads(r[0]) for r in db.execute("SELECT record FROM scans ORDER BY id DESC LIMIT ?",(limit,))]
 
-    def search_export(self, q, *, dataset=None, after=None, start=None, end=None, direction=None):
+    def search_export(self, q, *, dataset=None, after=None, start=None, end=None, direction=None,
+                      peer=None, asset=None, min_raw=None, max_raw=None):
         with self.db() as db:
             db.execute("BEGIN")
-            page = self._search(db, q, dataset, after, start, end, direction)
+            page = self._search(db, q, dataset, after, start, end, direction, peer, asset, min_raw, max_raw)
             relevant = {}
             witnesses = {}
             def add(row):

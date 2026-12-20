@@ -66,6 +66,10 @@
                 <option value="self">Self only</option>
               </select>
             </label>
+            <label>Counterparty<input form="search-form" id="ledger-peer" size="18" maxlength="42" placeholder="Second address"></label>
+            <label>Asset<input form="search-form" id="ledger-asset" size="18" maxlength="42" placeholder="native or 0x contract"></label>
+            <label>Min raw amount<input form="search-form" id="ledger-min_raw" inputmode="numeric" size="14" maxlength="78" placeholder="Requires asset"></label>
+            <label>Max raw amount<input form="search-form" id="ledger-max_raw" inputmode="numeric" size="14" maxlength="78" placeholder="Requires asset"></label>
             <label>First block<input form="search-form" id="ledger-start" inputmode="numeric" size="10" maxlength="16"></label>
             <label>Last block<input form="search-form" id="ledger-end" inputmode="numeric" size="10" maxlength="16"></label>
             <button form="search-form" type="submit" class="text-button">Apply filters</button>
