@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 import csv
 from datetime import date
 from html import escape
+from fractions import Fraction
 from io import StringIO
 from urllib.parse import urlencode
 
@@ -257,11 +258,11 @@ def _peer_nets(packet):
     return amounts
 
 
-def compare_windows(db, address, dataset, before, after, asset=None):
+def compare_windows(db, address, dataset, before, after, asset=None, *, peer=None, per_block=False):
     """Read both windows in one transaction. Only compare covered observations."""
     def scope(bounds):
         return parse_scope({"address": [address], "dataset": [dataset], "start": [str(bounds[0])],
-                            "end": [str(bounds[1])], "asset": [asset or ""]})
+                            "end": [str(bounds[1])], "asset": [asset or ""], "peer": [peer or ""]})
 
     first, second = scope(before), scope(after)
     if first[3] >= second[2]:
@@ -278,6 +279,11 @@ def compare_windows(db, address, dataset, before, after, asset=None):
 
     report = dict(address=first[0], dataset=dataset, asset=first[5], before=summary(left),
                   after=summary(right), asset_changes=None, peer_changes=None, boundary=BOUNDARY)
+    if first[4] is not None:
+        report["peer"] = first[4]
+    if per_block:
+        for window in (report["before"], report["after"]):
+            window["blocks"] = window["end"] - window["start"] + 1
     if left["unscanned_blocks"] or right["unscanned_blocks"]:
         report["status"] = "incomplete coverage"
         return report
@@ -286,6 +292,11 @@ def compare_windows(db, address, dataset, before, after, asset=None):
     report["asset_changes"] = [
         dict(asset=k, before_net=str(old.get(k, 0)), after_net=str(new.get(k, 0)),
              delta=str(new.get(k, 0) - old.get(k, 0))) for k in sorted(old.keys() | new.keys())]
+    if per_block:
+        for row in report["asset_changes"]:
+            a = Fraction(int(row["before_net"]), report["before"]["blocks"])
+            b = Fraction(int(row["after_net"]), report["after"]["blocks"])
+            row.update(before_per_block=str(a), after_per_block=str(b), delta_per_block=str(b - a))
     earlier, later = _peer_nets(left), _peer_nets(right)
     changes = []
     for key in sorted(earlier.keys() | later.keys()):
@@ -318,11 +329,14 @@ def main(argv=None):
     parser.add_argument("--before", nargs=2, required=True, type=int, metavar=("START", "END"))
     parser.add_argument("--after", nargs=2, required=True, type=int, metavar=("START", "END"))
     parser.add_argument("--asset", help="Optional contract address or native:ETH")
+    parser.add_argument("--peer", help="Limit both windows to the same counterparty address")
+    parser.add_argument("--per-block", action="store_true", help="Add exact net raw units per inclusive block")
     args = parser.parse_args(argv)
     try:
         with closing(sqlite3.connect(args.db.absolute().as_uri() + "?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
-            report = compare_windows(db, args.address, args.dataset, args.before, args.after, args.asset)
+            report = compare_windows(db, args.address, args.dataset, args.before, args.after, args.asset,
+                                     peer=args.peer, per_block=args.per_block)
     except (ValueError, OSError, sqlite3.Error) as exc:
         parser.error(str(exc))
     print(json.dumps(report, indent=2))
