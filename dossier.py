@@ -69,37 +69,41 @@ def coverage(intervals, first, last):
 
 
 def build(store, address, dataset, start, end, peer=None, asset=None, tx=None, day=None):
-    lo,hi = 0 if start is None else start, 2**53-1 if end is None else end
     with store.db() as db:
         db.execute("BEGIN")
-        # Apply all filters before the limit, even on a busy address.
-        if peer is None:
-            match = "from_address=? OR to_address=?"
-            parties = (address, address)
-        else:
-            match = "(from_address=? AND to_address=?) OR (from_address=? AND to_address=?)"
-            parties = (address, peer, peer, address)
-        asset_clause = ""
-        if asset == "native:ETH":
-            asset_clause = "AND contract IS NULL"
-        elif asset is not None:
-            asset_clause = "AND contract=?"
-            parties = (*parties, asset)
-        tx_clause = ""
-        if tx is not None:
-            tx_clause = "AND tx_hash=?"
-            parties = (*parties, tx)
-        day_clause = ""
-        if day is not None:
-            # Stored timestamps are UTC, as in the daily activity table.
-            day_clause = "AND substr(timestamp,1,10)=?"
-            parties = (*parties, day)
-        rows = db.execute(f"""SELECT * FROM events WHERE dataset=? AND ({match}) {asset_clause} {tx_clause} {day_clause}
-            AND block_number BETWEEN ? AND ? ORDER BY block_number,id LIMIT ?""",
-            (dataset, *parties, lo, hi, LIMIT+1)).fetchall()
-        windows = db.execute("""SELECT from_block,to_block FROM scans WHERE address=?
-            AND from_block<=? AND to_block>=? ORDER BY from_block,to_block LIMIT ?""",
-            (address,hi,lo,LIMIT+1)).fetchall() if dataset=="live" else []
+        return _snapshot(db, address, dataset, start, end, peer, asset, tx, day)
+
+
+def _snapshot(db, address, dataset, start, end, peer=None, asset=None, tx=None, day=None):
+    lo,hi = 0 if start is None else start, 2**53-1 if end is None else end
+    # Apply all filters before the limit, even on a busy address.
+    if peer is None:
+        match = "from_address=? OR to_address=?"
+        parties = (address, address)
+    else:
+        match = "(from_address=? AND to_address=?) OR (from_address=? AND to_address=?)"
+        parties = (address, peer, peer, address)
+    asset_clause = ""
+    if asset == "native:ETH":
+        asset_clause = "AND contract IS NULL"
+    elif asset is not None:
+        asset_clause = "AND contract=?"
+        parties = (*parties, asset)
+    tx_clause = ""
+    if tx is not None:
+        tx_clause = "AND tx_hash=?"
+        parties = (*parties, tx)
+    day_clause = ""
+    if day is not None:
+        # Stored timestamps are UTC, as in the daily activity table.
+        day_clause = "AND substr(timestamp,1,10)=?"
+        parties = (*parties, day)
+    rows = db.execute(f"""SELECT * FROM events WHERE dataset=? AND ({match}) {asset_clause} {tx_clause} {day_clause}
+        AND block_number BETWEEN ? AND ? ORDER BY block_number,id LIMIT ?""",
+        (dataset, *parties, lo, hi, LIMIT+1)).fetchall()
+    windows = db.execute("""SELECT from_block,to_block FROM scans WHERE address=?
+        AND from_block<=? AND to_block>=? ORDER BY from_block,to_block LIMIT ?""",
+        (address,hi,lo,LIMIT+1)).fetchall() if dataset=="live" else []
     if max(len(rows),len(windows))>LIMIT:
         raise ValueError("More than 2,000 events or scan windows. Narrow the block range; no partial totals are shown.")
     flows, peers, days, txs, events = {},Counter(),defaultdict(Counter),defaultdict(list),[]
@@ -242,3 +246,88 @@ def render(p):
         'No unscanned heights in this range for the importer’s bounded transfer predicate.' if not gaps else
         'Unscanned block intervals (inclusive): '+', '.join(str(a)+'–'+str(b) for a,b in gaps))+'.</p>'
     return html+'<p>Packet SHA-256 (integrity only): <code>'+p['sha256']+'</code></p></main></html>'
+
+
+def _peer_nets(packet):
+    amounts = Counter()
+    for event in packet["events"]:
+        if event["peer"] is not None:
+            key = event["asset_id"], event["peer"]
+            amounts[key] += int(event["raw_amount"]) * (1 if event["direction"] == "in" else -1)
+    return amounts
+
+
+def compare_windows(db, address, dataset, before, after, asset=None):
+    """Read both windows in one transaction. Only compare covered observations."""
+    def scope(bounds):
+        return parse_scope({"address": [address], "dataset": [dataset], "start": [str(bounds[0])],
+                            "end": [str(bounds[1])], "asset": [asset or ""]})
+
+    first, second = scope(before), scope(after)
+    if first[3] >= second[2]:
+        raise ValueError("Choose ordered, nonoverlapping block windows.")
+    db.execute("BEGIN")
+    try:
+        left, right = _snapshot(db, *first), _snapshot(db, *second)
+    finally:
+        db.rollback()
+
+    def summary(p):
+        return dict(start=p["start"], end=p["end"], events=len(p["events"]),
+                    gaps=p["unscanned_blocks"], packet_sha256=p["sha256"])
+
+    report = dict(address=first[0], dataset=dataset, asset=first[5], before=summary(left),
+                  after=summary(right), asset_changes=None, peer_changes=None, boundary=BOUNDARY)
+    if left["unscanned_blocks"] or right["unscanned_blocks"]:
+        report["status"] = "incomplete coverage"
+        return report
+
+    old, new = ({a["asset"]: int(a["raw_net"]) for a in p["assets"]} for p in (left, right))
+    report["asset_changes"] = [
+        dict(asset=k, before_net=str(old.get(k, 0)), after_net=str(new.get(k, 0)),
+             delta=str(new.get(k, 0) - old.get(k, 0))) for k in sorted(old.keys() | new.keys())]
+    earlier, later = _peer_nets(left), _peer_nets(right)
+    changes = []
+    for key in sorted(earlier.keys() | later.keys()):
+        if key not in earlier:
+            change = "after only"
+        elif key not in later:
+            change = "before only"
+        elif earlier[key] * later[key] < 0:
+            change = "reversed"
+        else:
+            continue
+        changes.append(dict(asset=key[0], peer=key[1], change=change,
+                            before_net=str(earlier[key]) if key in earlier else None,
+                            after_net=str(later[key]) if key in later else None))
+    report.update(status="compared", peer_changes=changes)
+    return report
+
+
+def main(argv=None):
+    import argparse
+    from contextlib import closing
+    import json
+    from pathlib import Path
+    import sqlite3
+
+    parser = argparse.ArgumentParser(description="Compare two local address dossiers without fetching blocks.")
+    parser.add_argument("--db", type=Path, required=True)
+    parser.add_argument("--address", required=True)
+    parser.add_argument("--dataset", choices=("synthetic", "live"), required=True)
+    parser.add_argument("--before", nargs=2, required=True, type=int, metavar=("START", "END"))
+    parser.add_argument("--after", nargs=2, required=True, type=int, metavar=("START", "END"))
+    parser.add_argument("--asset", help="Optional contract address or native:ETH")
+    args = parser.parse_args(argv)
+    try:
+        with closing(sqlite3.connect(args.db.absolute().as_uri() + "?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            report = compare_windows(db, args.address, args.dataset, args.before, args.after, args.asset)
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        parser.error(str(exc))
+    print(json.dumps(report, indent=2))
+    return int(report["status"] != "compared")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
