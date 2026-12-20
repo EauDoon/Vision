@@ -87,6 +87,19 @@ def pack(paths, expected_resolution=None):
     if not hasattr(paths, "keys") or set(paths.keys()) != set(ROLE_NAMES):
         raise ValueError("Supply exactly the six named resolution archive roles.")
     members = {name: _bounded_read(paths[name], LIMITS[name], name) for name in ROLE_NAMES}
+    return _pack_verified(members, pin)
+
+
+def repack_final(archive_bytes, final_bytes, expected_resolution):
+    """Keep five inputs byte-exact and bind a replacement snapshot to those inputs."""
+    members, _ = unpack(archive_bytes)
+    if not 1 <= len(final_bytes) <= LIMITS["final.json"]:
+        raise ValueError("Corrected resolution exceeds the supported file size.")
+    members["final.json"] = final_bytes
+    return _pack_verified(members, _check_pin(expected_resolution))
+
+
+def _pack_verified(members, pin):
     checksum, _, _ = _verify_chain(members, pin)
     manifest = _manifest(members, checksum)
     members[MANIFEST] = (encode(manifest) + "\n").encode("utf-8")

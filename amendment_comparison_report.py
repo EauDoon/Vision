@@ -7,6 +7,11 @@ def render_text(report):
     lines = ["Vision amendment comparison", "Relationship · " + report["relation"],
              f'Last shared revision · {report["shared_revisions"]} · {report["shared_head_sha256"]}',
              "Left head · " + report["left_head_sha256"], "Right head · " + report["right_head_sha256"]]
+    if "triage" in report:
+        for key, label in (("state", "Open versus complete"), ("judgment", "Different judgment"),
+                           ("reason", "Reason only"), ("same", "Same final action")):
+            numbers = report["triage"][key]
+            lines.append(label + " · " + (", ".join(f"Q{n}" for n in numbers) or "none"))
     for row in report["questions"]:
         lines.extend(("", f'Original Q{row["number"]}', "Shared action · " + _action(row["shared_action"])))
         for side in ("left", "right"):
