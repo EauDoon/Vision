@@ -105,3 +105,13 @@ python3 incident_handoff.py compare-amendments base.zip current.json incoming.js
 ```
 
 Each side lists its final action and the author label, revision and rationale of each intervening change. An empty list on one side means its shared action carried forward. Two branches can reach the same final action after different reviews. The report preserves both trails. It also distinguishes an identical history from either direction of continuation. Use `--format json` for structured output, `--expect-left-sha256` and `--expect-right-sha256` to pin the left and right heads respectively, and `--expect-archive-sha256` for the original archive. To accept a continuation, use `receive-amendments`. Choosing between conflicting judgments remains a reviewer decision.
+
+## Transfer a corrected exchange
+
+To give another reader a complete snapshot in one file, run `python3 incident_handoff.py export-amended base.zip history-1.json --expect-head-sha256 "$HEAD_1" --zip -o corrected.zip`. The new archive contains the five original inputs byte for byte, the corrected final and a new manifest. It includes the entire original case. Verify the printed archive digest separately and use `inspect-resolution` or `restore-resolution` to read it.
+
+Keep the original ZIP and detached history together for further corrections. The snapshot names the latest assembler. Only the separate history records the individual revisions and authors.
+
+## Triage a split
+
+Run `python3 incident_handoff.py compare-amendments base.zip left.json right.json --triage`. The report first lists questions where one reviewer would keep the review open and the other would complete it. The remaining groups cover a different judgment at the same state, a reason change alone and matching final actions after edits. Each changed question appears in just one group. A reverted edit can therefore have a history even when no decision remains to reconcile. Each side’s timeline follows the summary. The command leaves both histories intact.

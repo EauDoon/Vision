@@ -88,6 +88,32 @@ class ResolutionAmendmentCLI(unittest.TestCase):
         self.assertEqual(result.stdout,"")
         self.assertEqual({p.name:p.read_bytes() for p in self.d.iterdir()},before)
 
+    def test_corrected_exchange_matches_manual_restore_and_repack(self):
+        one, two = self.history()
+        args = ("export-amended", "base.zip", "one.json", "--expect-head-sha256", one["head_sha256"])
+        cli.ok(self.d, *args, "--zip", "-o", "new.zip")
+        cli.ok(self.d, *args, "-o", "corrected.json")
+        self.rejected("export-amended", "base.zip", "one.json", "--zip", "--expect-head-sha256", two["head_sha256"])
+        cli.ok(self.d, "restore-resolution", "base.zip", "-o", "old")
+        paths = [str(Path("old/inputs") / name) for name in NAMES[:-1]]
+        cli.ok(self.d, "pack-resolution", *paths, "corrected.json", "-o", "expected.zip")
+        self.assertEqual((self.d/"expected.zip").read_bytes(), (self.d/"new.zip").read_bytes())
+        self.assertEqual((self.d/"base.zip").read_bytes(), self.base)
+
+    def test_triage_distinguishes_state_judgment_reason_and_reversion(self):
+        one, two = self.history()
+        self.amend(None, self.base_head, "Desk", "Different scope", SECOND, "other.json")
+        self.amend(None, self.base_head, "Desk", "New note", ("--keep-open", "4", "Find context."), "note.json")
+        self.amend("one.json", one["head_sha256"], "Desk", "Return to original", fixture.ACTIONS[:4], "undo.json")
+        def comparison(left, right):
+            return json.loads(cli.ok(self.d, "compare-amendments", "base.zip", left, right, "--triage", "--format", "json"))
+        self.assertEqual(comparison("one.json", "other.json")["triage"]["state"], [2])
+        self.assertEqual(comparison("other.json", "note.json")["triage"]["judgment"], [2])
+        report = comparison("undo.json", "note.json")
+        self.assertEqual(report["triage"], {"state": [], "judgment": [], "reason": [4], "same": [2]})
+        self.assertEqual(len(report["questions"][0]["left"]), 2)
+        self.assertIn("Reason only · Q4", cli.ok(self.d, "compare-amendments", "base.zip", "undo.json", "note.json", "--triage"))
+
     def legacy_oracle(self,all_actions,actor):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)

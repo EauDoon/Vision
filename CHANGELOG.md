@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Export a complete corrected resolution archive and separate state disagreements from judgment and reason changes on amendment branches.
+
 Read a verified resolution ZIP directly and group open questions by event with the reason each remains open.
 
 Reuse saved windows of different sizes in one backfill and choose to process the most recent window first.
