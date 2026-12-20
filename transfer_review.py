@@ -15,6 +15,7 @@ VAULT = "0xba12222222228d8ba445958a75a0704d566bf2c8"
 BLOCKS = (22431084, 17034870, 17034869)
 # The fixture transport evaluates its topic queries independently of chain.py.
 SIGNATURE = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+APPROVAL_SIGNATURE = "0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925"
 PADDED_VAULT = "0x" + VAULT[2:].zfill(64)
 FILTERS = {"sender": [SIGNATURE, PADDED_VAULT], "recipient": [SIGNATURE, None, PADDED_VAULT]}
 ROW_FIELDS = ("tx_hash", "log_index", "contract", "from_address", "to_address", "raw_amount")
@@ -161,7 +162,7 @@ def review_block(archive_block, fixture):
             "status": status, "reason": reason}
 
 
-def build_packet():
+def build_packet(*, projections=None):
     archive = json.loads((FIXTURE_DIR / "archive.json").read_bytes())
     if digest(archive) != ARCHIVE_DIGEST:
         raise ValueError("The bundled archive manifest differs from its pinned SHA-256.")
@@ -177,6 +178,8 @@ def build_packet():
         except (OSError, EOFError, ValueError):
             pass
         blocks.append(review_block(case, fixture))
+        if projections is not None and blocks[-1]["status"] in ("matched", "verified_zero"):
+            projections[number] = fixture["receipts"]
     scope = {
         "chain_id": 1, "address": VAULT, "blocks": list(BLOCKS),
         "predicate": "Successful receipt, three-topic Transfer, Vault as indexed sender or recipient.",
@@ -203,6 +206,89 @@ def verify_packet(packet):
         raise ValueError("Packet differs from the pinned archive evidence and offline replay.")
 
 
+def _complete(packet):
+    if (tuple(b["block_number"] for b in packet["blocks"]) != BLOCKS or
+            any(b["status"] not in ("matched", "verified_zero") or not b["coverage"]["complete"]
+                or decision(b["expected"], b["observed"]) != b["status"]
+                for b in packet["blocks"])):
+        raise ValueError("All three bundled observations must agree with the archive.")
+
+
+def flow_summary(packet):
+    """Sum the verified rows in contract units. A verified empty block is explicit."""
+    _complete(packet)
+    assets = {}
+    empty = []
+    for block in packet["blocks"]:
+        number = block["block_number"]
+        if block["status"] == "verified_zero":
+            empty.append(number)
+        for row in block["observed"]["rows"]:
+            contract = row["contract"]
+            sender, recipient = row["from_address"], row["to_address"]
+            if sender == recipient == VAULT:
+                key, peer = "self_raw", VAULT
+            elif sender == VAULT:
+                key, peer = "out_raw", recipient
+            else:
+                key, peer = "in_raw", sender
+            asset = assets.setdefault(contract, dict(contract=contract, in_raw=0, out_raw=0,
+                                                       self_raw=0, counterparties={}))
+            entry = asset["counterparties"].setdefault(peer, dict(address=peer, in_raw=0, out_raw=0,
+                                                                  self_raw=0, transfers=[]))
+            entry["transfers"].append(dict(block_number=number, log_index=row["log_index"], tx_hash=row["tx_hash"]))
+            for group in (asset, entry):
+                group[key] += int(row["raw_amount"])
+    for asset in assets.values():
+        asset["counterparties"] = list(asset["counterparties"].values())
+        for group in [asset, *asset["counterparties"]]:
+            group["net_raw"] = str(group["in_raw"] - group["out_raw"])
+            for field in ("in_raw", "out_raw", "self_raw"):
+                group[field] = str(group[field])
+    return dict(scope=packet["scope"], packet_sha256=packet["sha256"], verified_zero=empty,
+                assets=list(assets.values()))
+
+
+def explain_log(number, index):
+    """Explain a block-wide position using the same checked projection as the replay."""
+    projections = {}
+    packet = build_packet(projections=projections)
+    _complete(packet)
+    if number not in projections or index < 0:
+        raise ValueError("Choose a bundled block and a nonnegative log index.")
+    block = next(b for b in packet["blocks"] if b["block_number"] == number)
+    for receipt in projections[number]:
+        for log in receipt["logs"]:
+            if log["log_index"] != index:
+                continue
+            topics = log["topics"]
+            reasons = []
+            if not receipt["status"]:
+                reasons.append("Receipt failed")
+            if len(topics) != 3:
+                reasons.append("Expected three topics")
+            signature = topics[0] if topics else None
+            labels = ("sender", "recipient")
+            if signature == APPROVAL_SIGNATURE:
+                reasons.append("Approval signature. No transfer took place in this log.")
+                labels = ("owner", "spender")
+            elif signature != SIGNATURE:
+                reasons.append("Not a Transfer signature")
+                labels = ("topic 1", "topic 2")
+            positions = [label for label, topic in zip(labels, topics[1:])
+                         if topic == PADDED_VAULT]
+            if not positions:
+                reasons.append("Vault absent from indexed positions 1 and 2")
+            row = next((r for r in block["observed"]["rows"] if r["log_index"] == index), None)
+            if bool(row) != (not reasons):
+                raise ValueError("Log explanation differs from the checked replay.")
+            return dict(packet_sha256=packet["sha256"], block_number=number, log_index=index,
+                        tx_hash=receipt["tx_hash"], receipt_status=receipt["status"],
+                        topic=signature, topic_count=len(topics), emitter=log.get("address"),
+                        vault_positions=positions, included=bool(row), reasons=reasons, row=row)
+    raise ValueError("Log index is outside the bundled block.")
+
+
 def _unique_fields(pairs):
     obj = {}
     for key, value in pairs:
@@ -214,10 +300,18 @@ def _unique_fields(pairs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--verify", type=Path, metavar="FILE", help="Verify a downloaded packet offline.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--verify", type=Path, metavar="FILE", help="Verify a downloaded packet offline.")
+    mode.add_argument("--flows", action="store_true", help="Summarize verified transfers by contract and address.")
+    mode.add_argument("--explain-log", type=int, nargs=2, metavar=("BLOCK", "INDEX"),
+                      help="Explain an included or excluded receipt log in the bundled projection.")
     args = parser.parse_args()
     try:
-        if args.verify is None:
+        if args.flows:
+            print(encode(flow_summary(build_packet())))
+        elif args.explain_log:
+            print(encode(explain_log(*args.explain_log)))
+        elif args.verify is None:
             print(encode(build_packet()))
         else:
             packet = json.loads(args.verify.read_bytes(), object_pairs_hook=_unique_fields)
