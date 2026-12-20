@@ -308,6 +308,39 @@ class WatchCaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"1,024"):
             self.work.export(cid)
 
+    def test_fixture_context_limits_unlinked_events_to_the_observed_windows(self):
+        from watch_cases import _case_report
+        self.rule("in")
+        self.rule("in", name="Second rule")
+        self.collection.run(self.watch)
+        ids = [a["id"] for a in self.work.inbox(self.watch)]
+        cid = self.work.open_many(self.watch, ids, "Check")["id"]
+        self.work.triage(ids[0], "dismissed")
+        packet = self.work.export(cid)
+        report = _case_report([packet], "fixture-context")
+        self.assertEqual(len(report["linked"]), 1)
+        self.assertEqual(len(report["linked"][0]["links"]), 2)
+        self.assertEqual([r["block_number"] for r in report["unlinked"]], [1100002, 1100003])
+        self.collection.run(self.watch)
+        full = _case_report([self.work.export(cid)], "fixture-context")
+        self.assertEqual(len(full["unlinked"]), 5)
+        with self.assertRaises(ValueError):
+            _case_report([packet, packet], "fixture-context")
+
+    def test_fixture_funding_uses_the_worst_prefix_and_separates_assets(self):
+        from watch_cases import _case_report
+        self.watch = self.collection.create_watch("Late", "synthetic", DEMO_ADDRESS, 1100002, 1100006)["id"]
+        self.rule()
+        self.observe()
+        cid = self.work.open_case(self.work.inbox(self.watch)[0]["id"], "Start")["id"]
+        report = _case_report([self.work.export(cid)], "fixture-funding")
+        assets = {g["asset"]:g for g in report["assets"]}
+        self.assertEqual(assets[TOKEN]["minimum_opening"], "0")
+        self.assertEqual(assets["native"]["minimum_opening"], "750000000000000000")
+        self.assertEqual(assets["native"]["net_raw"], "-625000000000000000")
+        self.assertEqual(assets["native"]["funded_end"], "125000000000000000")
+        self.assertEqual(assets["native"]["first_deficit"], "fixture:eth:2")
+
     def test_counterparties_keep_overlapping_alert_links_and_split_assets(self):
         from watch_cases import _case_report
         self.rule()

@@ -992,6 +992,43 @@ def _rework(alerts):
                 changes=sorted(changes, key=lambda row: row["transition_id"]))
 
 
+def _fixture_report(mode, watch, coverage, alerts, fixture):
+    """Rejoin only observed sample transfers. Unobserved heights cannot fund an earlier debit."""
+    _require(watch["source"] == "synthetic", "Choose a watch on the bundled fictional sample.")
+    observed = _heights(coverage["observed_ranges"], watch["start"], watch["end"])
+    links = {}
+    for alert in alerts:
+        links.setdefault(alert["event_id"], []).append(
+            dict(case_id=alert["case_id"], alert_id=alert["id"], status=alert["status"]))
+    rows = []
+    for event in sorted(fixture.values(), key=lambda e: (e["block_number"], e["id"])):
+        if event["block_number"] in observed:
+            rows.append(dict(event_id=event["id"], block_number=event["block_number"],
+                             asset=event["contract"] or "native", direction=_direction(event, watch["address"]),
+                             raw_amount=event["raw_amount"], links=links.get(event["id"], [])))
+    if mode == "fixture-context":
+        return dict(scope="Observed fictional transfers. Unlinked means absent from these exports only.",
+                    linked=[row for row in rows if row["links"]], unlinked=[row for row in rows if not row["links"]])
+
+    assets = []
+    for asset in sorted({row["asset"] for row in rows}):
+        current = minimum = 0
+        steps = []
+        deficit = None
+        for row in rows:
+            if row["asset"] != asset:
+                continue
+            current += {"in": 1, "out": -1, "self": 0}[row["direction"]] * int(row["raw_amount"])
+            if current < 0 and deficit is None:
+                deficit = row["event_id"]
+            minimum = min(minimum, current)
+            steps.append(dict(event_id=row["event_id"], block_number=row["block_number"], running_raw=str(current)))
+        assets.append(dict(asset=asset, first_deficit=deficit, minimum_opening=str(-minimum),
+                           net_raw=str(current), funded_end=str(current - minimum), steps=steps))
+    return dict(scope="Hypothetical minimum opening per asset for the observed fictional sequence only.",
+                assets=assets)
+
+
 def _case_report(packets, mode):
     """Combine verified exports only when the watch and observation scope agree."""
     ordered = sorted(packets, key=lambda p: p["case"]["id"])
@@ -1006,7 +1043,9 @@ def _case_report(packets, mode):
     fixture = {e["id"]: e for e in sample_events()} if watch["source"] == "synthetic" else {}
     _verify_links(cases, fixture, _verify_coverage(watch, coverage, fixture))
     alerts = [alert for case in cases for alert in case["alerts"]]
-    if mode == "flows":
+    if mode in ("fixture-context", "fixture-funding"):
+        report = _fixture_report(mode, watch, coverage, alerts, fixture)
+    elif mode == "flows":
         report = _flows({"alerts": alerts})
     else:
         report = {"triage": _triage_queue, "counterparties": _counterparties, "rework": _rework}[mode](alerts)
@@ -1021,8 +1060,9 @@ def main(argv=None):
     parser.add_argument("--verify", required=True, metavar="FILE")
     parser.add_argument("--with-case", action="append", default=[], metavar="FILE",
                         help="Include another case from the same watch for any report except timeline (up to three).")
-    parser.add_argument("--report", choices=("flows", "timeline", "triage", "counterparties", "rework"),
-                        help="Show flows, counterparty totals, a timeline, open decisions or past review changes.")
+    parser.add_argument("--report", choices=("flows", "timeline", "triage", "counterparties", "rework",
+                                            "fixture-context", "fixture-funding"),
+                        help="Show flows, peers, history, decisions or fictional coverage and funding.")
     args = parser.parse_args(argv)
     if args.with_case and (len(args.with_case) > 3 or args.report in (None, "timeline")):
         parser.error("Choose a report other than timeline and up to three additional cases.")
@@ -1031,7 +1071,7 @@ def main(argv=None):
         others = [read_packet(path) for path in args.with_case]
     except (OSError, ValueError, RecursionError):
         parser.exit(1, "Case verification failed. Check the file, packet checksum and internal evidence.\n")
-    if others or args.report in ("triage", "counterparties", "rework"):
+    if others or args.report in ("triage", "counterparties", "rework", "fixture-context", "fixture-funding"):
         try:
             result = _case_report([packet, *others], args.report)
         except ValueError as exc:
