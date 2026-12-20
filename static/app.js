@@ -97,7 +97,7 @@ function renderEvents(data, query) {
   $('next-page').hidden = !data.next_after;
   $('previous-page').hidden = state.trail.length === 0;
   const context = query === state.status?.demo_address && data.dataset !== 'live' ? 'Results for the fictional sample address. '
-    : query ? 'Results for “' + query + '”. ' : 'Latest indexed transfers. ';
+    : query ? 'Results for “' + query + '”. ' : data.order === 'largest' ? 'Largest indexed transfers. ' : 'Latest indexed transfers. ';
   const sources = new Map();
   for (const event of events) {
     const source = {live:'live', synthetic:'fictional', reference:'reference'}[event.dataset] || 'unclassified';
@@ -110,7 +110,7 @@ function renderEvents(data, query) {
   $('ledger-table').hidden = !count;
   if (!count) {
     $('no-events').hidden = false;
-    $('no-events').textContent = data.start != null || data.end != null || data.direction || data.peer || data.asset
+    $('no-events').textContent = data.start != null || data.end != null || data.direction || data.peer || data.asset || data.since || data.until
       ? 'No indexed transfers match these filters. Clear filters to search the wider index.'
       : query
       ? ((data.labels || []).length ? 'A label matches this search, but no transfers match in the local index.' : 'No matching transfers in the local index.') +
@@ -124,7 +124,7 @@ function renderEvents(data, query) {
   updateExportAvailability();
 }
 
-const ledgerFilters = ['start', 'end', 'direction', 'peer', 'asset', 'min_raw', 'max_raw'];
+const ledgerFilters = ['start', 'end', 'direction', 'peer', 'asset', 'min_raw', 'max_raw', 'since', 'until', 'order'];
 function resetLedgerFilters() {
   $('ledger-source').value = '';
   for (const key of ledgerFilters) $('ledger-' + key).value = '';
