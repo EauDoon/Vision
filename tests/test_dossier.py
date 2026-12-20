@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from app import VisionServer
-from dossier import daily_csv, build, coverage, event_csv, parse_scope, peer_csv, render
+from dossier import compare_windows, daily_csv, build, coverage, event_csv, parse_scope, peer_csv, render
 from store import Store, DEMO_ADDRESS as A, TOKEN, TREASURY, digest, sample_events
 
 
@@ -183,6 +183,32 @@ class Dossier(unittest.TestCase):
         self.assertEqual(indexed["native:ETH"]["raw_self"], "127")
         self.assertEqual(indexed["native:ETH"]["raw_net"], "2500000000000000000")
         self.assertEqual(indexed[TOKEN]["raw_net"], "127")
+
+    def test_compare_scoped_asset_changes_and_watch_gaps(self):
+        with self.store.db() as db:
+            left, right = (1100001, 1100003), (1100004, 1100006)
+            result = compare_windows(db, A, "synthetic", left, right, TOKEN)
+            self.assertEqual(result["asset_changes"][0]["delta"], "-67250000")
+            self.assertEqual(len(result["asset_changes"]), 1)
+            self.assertEqual(result["before"]["packet_sha256"],
+                             self.packet(start="1100001", end="1100003", asset=TOKEN)["sha256"])
+            gap = compare_windows(db, A, "live", left, right)
+            self.assertIsNone(gap["asset_changes"])
+            self.assertIsNone(gap["peer_changes"])
+            self.assertEqual(gap["before"]["gaps"], [list(left)])
+            with self.assertRaises(ValueError):
+                compare_windows(db, A, "synthetic", left, left)
+
+    def test_compare_observed_peer_changes_per_asset(self):
+        from store import VAULT
+        with self.store.db() as db:
+            report = compare_windows(db, A, "synthetic", [1100001, 1100003], [1100004, 1100006])
+        changes = {(row["asset"], row["peer"]): row for row in report["peer_changes"]}
+        self.assertEqual(changes[TOKEN, VAULT]["change"], "reversed")
+        self.assertEqual(changes[TOKEN, TREASURY]["change"], "after only")
+        self.assertIsNone(changes[TOKEN, TREASURY]["before_net"])
+        self.assertEqual(changes["native:ETH", VAULT]["change"], "before only")
+        self.assertNotIn(("native:ETH", TREASURY), changes)
 
     def test_coverage(self):
         self.assertEqual(coverage([(1,6),(4,8),(11,12)],3,13),[[9,10],[13,13]])
