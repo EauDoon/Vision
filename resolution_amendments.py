@@ -250,3 +250,21 @@ def compare(base, left, right, left_head=None, right_head=None):
                 left_head_sha256=left_tip, right_head_sha256=right_tip,
                 left_final_sha256=left_final["sha256"], right_final_sha256=right_final["sha256"],
                 questions=[rows[n] for n in sorted(rows)])
+
+
+def triage(comparison):
+    """Group final differences by effect while preserving the full comparison."""
+    queues = {k: [] for k in ("state", "judgment", "reason", "same")}
+    for row in comparison["questions"]:
+        left, right = row["left_action"], row["right_action"]
+        # Only accepted comparisons carry an explicit state. The other actions stay open.
+        if left.get("state", "open") != right.get("state", "open"):
+            key = "state"
+        elif left["action"] != right["action"]:
+            key = "judgment"
+        elif left["reason"] != right["reason"]:
+            key = "reason"
+        else:
+            key = "same"
+        queues[key].append(row["number"])
+    return {**comparison, "schema": "vision/amendment-triage@1", "triage": queues}
