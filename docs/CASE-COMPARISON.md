@@ -50,3 +50,9 @@ Run `python3 watch_cases.py --verify first.json --with-case second.json --report
 Use `--report rework` to find decisions that changed even when the current queue is empty. A return to new counts as a reopening. Moving directly between reviewed and dismissed counts as a reversal. Each entry retains the transition ID, timestamp, originating case, alert and current status.
 
 Both reports accept a single verified export or up to four distinct cases with matching watch and coverage. To compare two versions of the same case use `compare_cases.py`.
+
+## Compare what changed for the reviewer
+
+Run `python3 compare_cases.py earlier.json later.json --impact` to add two tables. The first compares net raw amounts per asset across linked transfers. A second rule matching a transfer already attached adds no amount. The second table lists events entering or leaving review, changing reasons or remaining pending. Closing a case can still leave unreviewed alerts. Swapping the files reverses the comparison.
+
+Use `--format json` for `vision/watch-case-impact@1` or `--format html` for a printable report. A divergent history or different scope withholds both tables and returns a null impact in JSON. The original report stays available without `--impact`.
