@@ -99,6 +99,10 @@ A fictional $5,000 sale uses $2,750 of FIFO cost basis, leaving $2,250 of gain. 
 
 ### Review the fictional example offline
 
+Run `python3 reconcile.py --sale 2026-05-01T00:00:00Z 0.55 2200` to model an extra fictional sale. At USD 2,200 per unit it consumes the remaining half of the February purchase and 0.05 of the April reward. The result separates this sale from annual totals and shows the closing lots. The sale follows existing events at the same instant. Insufficient inventory anywhere in the year blocks the calculation.
+
+Use `python3 reconcile.py --omit buy-2` to see what happens when a source is missing. The March sale falls short by 0.5 units. The diagnostic withholds totals and closing lots when blocked. Repeat `--omit` for different records. Removing only `reward-4` leaves gains unchanged and reduces income to zero. Both commands run on a fresh fictional sample in memory.
+
 To see what a different purchase price would change, run `python3 reconcile.py --price buy-2 1600`. The hypothetical sale basis rises to USD 2,800. The JSON keeps the original prices and identifies each assumption separately. Repeat `--price EVENT USD` for distinct events (`opening-1`, `buy-2`, `sell-3` or `reward-4`). No record is saved.
 
 Run `python3 reconcile.py --period 2026-04-01 2026-06-30` for a quarterly review. The dates include both endpoints in UTC. Earlier sales reduce the opening inventory, so April starts with half a unit and USD 750 of basis. The reward brings closing basis to USD 930. The period report omits annual declarations.
