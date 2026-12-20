@@ -35,6 +35,18 @@ A successful token transfer observation must match its receipt log by transactio
 
 Each crawl attempt has a 60-second acceptance deadline, a request-count budget, and caps on blocks, events and response bytes. The transport checks remaining time between reads. If an operating-system DNS or socket call returns late, Vision discards the result before handing it to the index. Retries, backoff, SQLite lock waits and commit time are additional elapsed time. A provider can omit an observation without exposing the omission; the data is not a full node or independently verified proof.
 
+### Inspect historical coverage and choose a window size
+
+Use the same local database, address and inclusive bounds you would use for a backfill. This command works offline, even before the first collection.
+
+~~~sh
+python3 backfill.py 0x1111111111111111111111111111111111111111 --db data/vision.sqlite3 --start 10 --end 25 --compare-windows
+~~~
+
+Read `coverage` to find observed heights, gaps and overlap between distinct valid window bounds. Repeat scans of the same interval count once. The range includes only local evidence for that address that passes the existing checkpoint checks.
+
+Inspect `options` for the exact work remaining at each allowed window size. A saved interval that covers only part of a proposed window cannot resume it. Use the size in `fewest_blocks` to minimize the total number of heights in pending windows or `fewest_windows` to minimize pending windows. Ties favor the smaller other count, then the wider size. The counts exclude retries and do not estimate provider requests or cost. Inspect specific intervals with `--plan --window N` in place of `--compare-windows`.
+
 ## Optional two-provider check for the Vault
 
 ### v1.3 capture and comparison
