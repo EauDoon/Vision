@@ -42,3 +42,11 @@ The earlier verifier accepted a recalculated synthetic packet checksum after its
 ## Compatibility
 
 The `vision/watch-case@1` input format is unchanged. Existing genuine Vision 2.0 exports remain readable. Malformed or contradictory inputs that previously passed can now fail. The comparison emits a separate `vision/watch-case-comparison@1` report. It reads no SQLite database and requires no migration.
+
+## Review separate investigations from one watch
+
+Run `python3 watch_cases.py --verify first.json --with-case second.json --report counterparties` to group linked transfers by address and asset. Each event contributes its raw amount once. Each matching alert keeps its own case reference. Dismissed alerts remain linked. Self transfers and missing recipients are separate groups, and self transfers leave the net unchanged.
+
+Use `--report rework` to find decisions that changed even when the current queue is empty. A return to new counts as a reopening. Moving directly between reviewed and dismissed counts as a reversal. Each entry retains the transition ID, timestamp, originating case, alert and current status.
+
+Both reports accept a single verified export or up to four distinct cases with matching watch and coverage. To compare two versions of the same case use `compare_cases.py`.
