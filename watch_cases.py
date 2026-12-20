@@ -180,6 +180,38 @@ class Casework:
                 FROM watch_scopes w ORDER BY w.id
             """)]
 
+    def pending_evaluations(self):
+        """Count distinct observed blocks, even when several rules need the same block."""
+        with self.store.db() as db:
+            return [dict(row) for row in db.execute("""
+                SELECT r.watch_id, count(DISTINCT r.id) AS pending_rules,
+                       count(DISTINCT b.height) AS pending_blocks
+                FROM case_rules r JOIN watch_blocks b ON b.watch_id=r.watch_id
+                WHERE r.enabled=1 AND NOT EXISTS (
+                    SELECT 1 FROM case_rule_blocks s
+                    WHERE s.rule_id=r.id AND s.block_number=b.height
+                )
+                GROUP BY r.watch_id ORDER BY r.watch_id
+            """)]
+
+    def rule_map(self, watch_id):
+        """Classify the current predicates over saved events without touching evaluation cursors."""
+        with self.store.db() as db:
+            db.execute("BEGIN")
+            saved = self.collection.replay_in(db, _id(watch_id))
+            rules = list(db.execute("SELECT * FROM case_rules WHERE watch_id=? AND enabled=1 ORDER BY id",
+                                    (watch_id,)))
+            groups = {"unmatched": [], "single": [], "multiple": []}
+            for event in saved["events"]:
+                side = _direction(event, saved["address"])
+                ids = [rule["id"] for rule in rules if _matches(rule, side, event)]
+                key = "unmatched" if not ids else "single" if len(ids) == 1 else "multiple"
+                groups[key].append(dict(event_id=event["id"], block_number=event["block_number"],
+                                        direction=side, asset=event["contract"] or "native",
+                                        raw_amount=event["raw_amount"], rule_ids=ids))
+            return dict(watch_id=watch_id, coverage=saved["coverage"],
+                        rules=[dict(id=row["id"], name=row["name"]) for row in rules], **groups)
+
     def copy_rules(self, watch_id, source_id):
         """Copy only the predicates and their current enabled state, never review history."""
         with self.store.db() as db:
