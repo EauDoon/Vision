@@ -7,7 +7,7 @@ import unicodedata
 
 from file_output import write_new
 from watch_cases import read_packet
-from watch_compare import compare
+from watch_compare import compare, compare_impact
 
 
 LABELS = {
@@ -61,6 +61,16 @@ def sections(report):
         ("Case ID", left["scope"]["case_id"], right["scope"]["case_id"]),
         ("Case state", left["status"], right["status"]),
     ]
+    if "impact" in report:
+        impact = report["impact"]
+        if impact is None:
+            yield "Impact withheld", ("Reason",), [("Scope or history is incompatible.",)]
+        else:
+            yield "Linked net changes", ("Asset", "Left raw", "Right raw", "Change"), [
+                (r["asset"], r["before_net"], r["after_net"], r["delta"]) for r in impact["flows"]]
+            yield "Review queue changes", ("Event", "Change", "Left reasons", "Right reasons"), [
+                (r["event_id"], r["change"], ", ".join(r["before"]) or "none", ", ".join(r["after"]) or "none")
+                for r in impact["follow_up"]] or [("None", "Neither snapshot has pending events", "", "")]
     if report["scope_differences"]:
         yield "Incompatible fields", ("Field",), [(key,) for key in report["scope_differences"]]
     if report["relationship"] == "different-scope":
@@ -172,6 +182,7 @@ def main(argv=None):
     parser.add_argument("--format", choices=("text", "json", "html"), default="text",
                         help="Text summary, machine-readable differences, or self-contained HTML")
     parser.add_argument("-o", "--output", metavar="NEW_FILE", help="Save the report to a new file")
+    parser.add_argument("--impact", action="store_true", help="Include net changes by asset and event review queue changes")
     args = parser.parse_args(argv)
     packets = []
     for side, path in (("Left", args.left), ("Right", args.right)):
@@ -180,7 +191,7 @@ def main(argv=None):
         except (OSError, ValueError, RecursionError):
             parser.exit(1, f"{side} input failed verification. Check the local file, scope and evidence.\n")
     try:
-        result = compare(*packets)
+        result = compare_impact(*packets) if args.impact else compare(*packets)
         if args.format == "json":
             rendered = json.dumps(result, ensure_ascii=True, indent=2, allow_nan=False) + "\n"
         elif args.format == "html":
