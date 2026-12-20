@@ -193,20 +193,24 @@ class Casework:
             return {"copied": len(additions)}
 
     def create_rule(self, watch_id, name, direction, asset, min_raw):
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return self._insert_rule(db, watch_id, name, direction, asset, min_raw)
+
+    @staticmethod
+    def _insert_rule(db, watch_id, name, direction, asset, min_raw):
         name = _text(name, "Rule name", 100)
         _choice(direction, DIRECTIONS, "direction")
         asset, min_raw = _asset(asset), _amount(min_raw)
-        with self.store.db() as db:
-            db.execute("BEGIN IMMEDIATE")
-            _scope(db, watch_id)
-            if db.execute("SELECT count(*) FROM case_rules WHERE watch_id=?", (watch_id,)).fetchone()[0] >= MAX_RULES:
-                raise ValueError(f"A watch can hold at most {MAX_RULES} rules.")
-            if db.execute("SELECT 1 FROM case_rules WHERE watch_id=? AND name=?", (watch_id, name)).fetchone():
-                raise ValueError("Choose a distinct rule name for this watch.")
-            rule_id = db.execute("INSERT INTO case_rules(watch_id,name,direction,asset,min_raw,enabled,created_at) "
-                                 "VALUES(?,?,?,?,?,1,?)",
-                                 (watch_id, name, direction, asset, min_raw, now())).lastrowid
-            return _rule(db, rule_id)
+        _scope(db, watch_id)
+        if db.execute("SELECT count(*) FROM case_rules WHERE watch_id=?", (watch_id,)).fetchone()[0] >= MAX_RULES:
+            raise ValueError(f"A watch can hold at most {MAX_RULES} rules.")
+        if db.execute("SELECT 1 FROM case_rules WHERE watch_id=? AND name=?", (watch_id, name)).fetchone():
+            raise ValueError("Choose a distinct rule name for this watch.")
+        rule_id = db.execute("INSERT INTO case_rules(watch_id,name,direction,asset,min_raw,enabled,created_at) "
+                             "VALUES(?,?,?,?,?,1,?)",
+                             (watch_id, name, direction, asset, min_raw, now())).lastrowid
+        return _rule(db, rule_id)
 
     def rules(self, watch_id):
         with self.store.db() as db:
@@ -235,6 +239,43 @@ class Casework:
                 matches.append(dict(event_id=event["id"], block_number=event["block_number"],
                                     direction=side, raw_amount=event["raw_amount"]))
         return dict(watch_id=watch_id, predicate=draft, coverage=replay["coverage"], matches=matches)
+
+    def _impact(self, db, watch_id, rule_id, direction, asset, min_raw):
+        previous = _rule(db, rule_id)
+        if previous["watch_id"] != _id(watch_id) or not previous["enabled"]:
+            raise ValueError("Choose an enabled rule for this watch.")
+        draft = dict(direction=_choice(direction, DIRECTIONS, "direction"),
+                     asset=_asset(asset), min_raw=_amount(min_raw))
+        replay = self.collection.replay_in(db, watch_id)
+        changes = {"retained": [], "added": [], "removed": []}
+        for event in replay["events"]:
+            side = _direction(event, replay["address"])
+            old, new = _matches(previous, side, event), _matches(draft, side, event)
+            if not (old or new):
+                continue
+            key = "retained" if old and new else "added" if new else "removed"
+            changes[key].append(dict(event_id=event["id"], block_number=event["block_number"],
+                                     direction=side, asset=event["contract"] or "native",
+                                     raw_amount=event["raw_amount"]))
+        return dict(changes, coverage=replay["coverage"], revision=digest([previous, draft, replay]))
+
+    def compare_rule(self, watch_id, rule_id, direction, asset, min_raw):
+        """Compare predicates, independent of the inbox and its review states."""
+        with self.store.db() as db:
+            db.execute("BEGIN")
+            return self._impact(db, watch_id, rule_id, direction, asset, min_raw)
+
+    def replace_rule(self, watch_id, rule_id, direction, asset, min_raw, name, revision):
+        """Keep the original predicate and its review history on the paused rule."""
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            impact = self._impact(db, watch_id, rule_id, direction, asset, min_raw)
+            if impact["revision"] != revision:
+                raise ValueError("The proposal or observations changed. Compare the draft again.")
+            rule = self._insert_rule(db, watch_id, name, direction, asset, min_raw)
+            db.execute("UPDATE case_rules SET enabled=0 WHERE id=?", (rule_id,))
+            result = self.evaluate_in(db, watch_id, rule_id=rule["id"])
+            return dict(result, rule_id=rule["id"], paused_id=rule_id)
 
     def evaluate_rule(self, watch_id, rule_id):
         with self.store.db() as db:
