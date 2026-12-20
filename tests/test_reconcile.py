@@ -109,3 +109,33 @@ class DemoReportTests(unittest.TestCase):
                 demo_scenarios([("a", "1", "0"), bad])
         with self.assertRaises(ValueError):
             demo_scenarios([(str(i), "0", "0") for i in range(33)])
+
+    def test_distinct_price_sources_and_remaining_basis(self):
+        from reconcile import demo_prices
+        doc = demo_prices([("buy-2", "1600"), ("reward-4", "2000")])
+        revised = doc["revised"]
+        self.assertEqual(doc["original"]["inventory"]["basis"], "930")
+        self.assertEqual(revised["inventory"]["basis"], "1000")
+        self.assertEqual(revised["totals"], dict(realized_gains="2200", income="200"))
+        sale = revised["disposals"][0]
+        self.assertEqual(sale["basis"], "2800")
+        self.assertEqual(sale["matches"][1]["price_source"], "hypothetical://price/buy-2")
+        self.assertEqual(reconcile(demo_case())["disposals"][0]["basis"], "2750")
+        for edits in [[("unknown", "0")], [("buy-2", "1"), ("buy-2", "2")], [("buy-2", "-1")]]:
+            with self.assertRaises(ValueError):
+                demo_prices(edits)
+
+    def test_period_opening_consumes_prior_sales(self):
+        from reconcile import demo_period
+        first = demo_period("2026-01-01", "2026-03-31")
+        second = demo_period("2026-04-01", "2026-04-01")
+        self.assertEqual(first["opening"]["basis"], "2000")
+        self.assertEqual(first["closing"]["basis"], "750")
+        self.assertEqual(first["closing"], second["opening"])
+        self.assertEqual(second["closing"]["basis"], "930")
+        self.assertEqual(first["totals"], {"realized_gains": "2250", "income": "0"})
+        self.assertEqual(second["totals"], {"realized_gains": "0", "income": "180"})
+        self.assertNotIn("differences", second)
+        for start in ("2025-12-31", "2026-03-02", "2026-02-30"):
+            with self.assertRaises(ValueError):
+                demo_period(start, "2026-03-01")
