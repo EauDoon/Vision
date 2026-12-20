@@ -27,6 +27,18 @@ Choose **Watch investigations → Fictional sample**. Collect one window, then r
 
 **Review a watch case:** [prepare a handoff](docs/INCIDENT-HANDOFF.md), [verify a response](docs/REVIEWER-RESPONSE.md) or [compare two returns](docs/PAIRED-REVIEW.md). Then [record decisions](docs/SENDER-DECISIONS.md), [reconcile follow-up answers](docs/FOLLOWUP-RECONCILIATION.md) and [close the review](docs/FOLLOWUP-RESOLUTION.md). You can [archive and restore the inputs](docs/RESOLUTION-ARCHIVE.md) or [amend a judgment](docs/RESOLUTION-AMENDMENTS.md).
 
+## Compare two local address windows
+
+After starting Vision once to create the sample index, run this command from the checkout.
+
+~~~sh
+python3 dossier.py --db data/vision.sqlite3 --address 0x1111111111111111111111111111111111111111 --dataset synthetic --before 1100001 1100003 --after 1100004 1100006
+~~~
+
+Both intervals are inclusive. Read the later net minus earlier net for each asset in raw units. The peer list shows addresses observed in only one interval and those whose net flow changes sign for that asset. A missing peer has a null amount. Self transfers and missing recipients are outside the peer list. Add `--asset native:ETH` or a contract address to narrow both intervals.
+
+The command opens the selected index read-only. Choose `--dataset live` for locally saved observations. If either range has unscanned heights, the report lists the gaps, withholds both comparisons and exits 1. No provider is contacted. Window lengths need not match, so compare amounts with the chosen spans in mind.
+
 ## Compare Balancer Vault replays
 
 The [local dashboard](http://127.0.0.1:8765/replay/) compares archived Ethereum receipts, a constructed importer replay and dated provider observations for three pinned blocks. For the Vault, the archive found two matching logs in block 22,431,084, two in 17,034,870 and none in 17,034,869. A missing observation is not a zero. The capture summary counts confirmed attempts even if the provider failed to respond. Missing or unreadable attempt flags are reported separately as unknown. Pick a cell to inspect the underlying evidence. A row with two valid addresses unrelated to the Vault is marked outside Vault scope. An unreadable address leaves the direction unavailable.
