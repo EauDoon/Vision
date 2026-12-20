@@ -72,7 +72,40 @@ def _windows(start, end, window):
         yield first, min(end, first+window-1)
 
 
-def plan_backfill(path, address, *, start, end, window=8):
+def _adaptive_windows(db, address, start, end, width):
+    """Best exact tiling by unsaved blocks, new windows, then total windows."""
+    if db is None:
+        return list(_windows(start, end, width))
+    saved = set()
+    spans = db.execute("SELECT DISTINCT from_block,to_block FROM scans WHERE address=? "
+                       "AND from_block>=? AND to_block<=?", (address, start, end))
+    for first, last in spans:
+        if (type(first) is int and type(last) is int and 1 <= last - first + 1 <= width
+                and _saved_window(db, address, first, last)):
+            saved.add((first, last))
+
+    # Each suffix can begin with any one legal window. Prefer wider first steps on ties.
+    costs = {end + 1: (0, 0, 0)}
+    next_block = {}
+    for first in range(end, start - 1, -1):
+        choices = []
+        for last in range(first, min(end, first + width - 1) + 1):
+            blocks, calls, total = costs[last + 1]
+            if (first, last) not in saved:
+                blocks += last - first + 1
+                calls += 1
+            choices.append(((blocks, calls, total + 1), -last))
+        costs[first], negative_last = min(choices)
+        next_block[first] = 1 - negative_last
+    schedule = []
+    first = start
+    while first <= end:
+        schedule.append((first, next_block[first] - 1))
+        first = next_block[first]
+    return schedule
+
+
+def plan_backfill(path, address, *, start, end, window=8, adaptive=False, newest_first=False):
     """Inspect one read-only snapshot without initializing a store or contacting a provider."""
     address = normalize_address(address)
     _bounds(start, end, window, 0)
@@ -83,7 +116,11 @@ def plan_backfill(path, address, *, start, end, window=8):
         if db is not None:
             db.row_factory = sqlite3.Row
             db.execute('BEGIN')
-        for first, last in _windows(start, end, window):
+        schedule = (_adaptive_windows(db, address, start, end, window) if adaptive
+                    else list(_windows(start, end, window)))
+        if newest_first:
+            schedule.reverse()
+        for first, last in schedule:
             saved = db is not None and _saved_window(db, address, first, last)
             (resumed if saved else pending).append(dict(from_block=first, to_block=last))
     return dict(status='planned', chain_id=1, address=address, from_block=start, to_block=end,
@@ -139,7 +176,8 @@ def compare_windows(path, address, *, start, end):
 
 
 def run_backfill(store, address, *, start, end, rpc_url, window=8, retries=1,
-                 crawler=crawl, sleep=time.sleep, max_new_windows=None):
+                 crawler=crawl, sleep=time.sleep, max_new_windows=None,
+                 adaptive=False, newest_first=False):
     """Return a credential-free report. Failed window is never checkpointed.
 
     RPC URL is operator-controlled environment configuration, not a client field.
@@ -154,7 +192,16 @@ def run_backfill(store, address, *, start, end, rpc_url, window=8, retries=1,
     report = dict(status='complete', chain_id=1, address=address, from_block=start,
                   to_block=end, completed_windows=[], resumed_windows=[], failed_window=None,
                   limits=LIMITS)
-    for first, last in _windows(start, end, window):
+    if adaptive:
+        with store.db() as db:
+            db.execute('BEGIN')
+            schedule = _adaptive_windows(db, address, start, end, window)
+    else:
+        schedule = list(_windows(start, end, window))
+    if newest_first:
+        schedule.reverse()
+    # Recheck each checkpoint at use time, including after an interrupted run.
+    for first, last in schedule:
         interval = dict(from_block=first, to_block=last)
         if _checkpoint(store, address, first, last):
             report['resumed_windows'].append(interval)
@@ -200,6 +247,10 @@ def main(argv=None):
     parser.add_argument('--start', type=int, required=True, help='First block, inclusive')
     parser.add_argument('--end', type=int, required=True, help='Last block, inclusive; must be finalized')
     parser.add_argument('--window', type=int, help='Window size in blocks (default 8).')
+    parser.add_argument('--adaptive', action='store_true',
+                        help='Mix exact window widths up to --window to minimize pending blocks.')
+    parser.add_argument('--newest-first', action='store_true',
+                        help='Start with the most recent window, keeping the same boundaries.')
     parser.add_argument('--retries', type=int, default=1)
     parser.add_argument('--db', default=os.getenv('VISION_DB','./data/vision.sqlite3'))
     mode = parser.add_mutually_exclusive_group()
@@ -208,6 +259,8 @@ def main(argv=None):
     mode.add_argument('--plan', action='store_true', help='Inspect local checkpoints only, without RPC or writes.')
     mode.add_argument('--max-new-windows', type=int, help='Pause before the next unsaved window after 1–128 new windows.')
     args = parser.parse_args(argv)
+    if args.compare_windows and (args.adaptive or args.newest_first):
+        parser.error('Use --plan to inspect a specific schedule.')
     if args.compare_windows and args.window is not None:
         parser.error('--compare-windows examines every size. Omit --window.')
     if args.window is None:
@@ -222,7 +275,9 @@ def main(argv=None):
                 if args.compare_windows:
                     plan = compare_windows(args.db, args.address, start=args.start, end=args.end)
                 else:
-                    plan = plan_backfill(args.db, args.address, start=args.start, end=args.end, window=args.window)
+                    plan = plan_backfill(args.db, args.address, start=args.start, end=args.end,
+                                         window=args.window, adaptive=args.adaptive,
+                                         newest_first=args.newest_first)
             except (OSError, sqlite3.Error):
                 print(json.dumps({'status': 'failed', 'error': 'Unable to read local checkpoints.'}))
                 return 1
@@ -238,7 +293,8 @@ def main(argv=None):
     try:
         report = run_backfill(Store(args.db), args.address, start=args.start,end=args.end,
                               window=args.window,retries=args.retries,rpc_url=rpc_url,
-                              max_new_windows=args.max_new_windows)
+                              max_new_windows=args.max_new_windows, adaptive=args.adaptive,
+                              newest_first=args.newest_first)
     except Exception:
         print(json.dumps({'status':'failed','error':'Local index could not be accessed. Verify path and permissions.','limits':LIMITS}))
         return 1

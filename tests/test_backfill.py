@@ -60,6 +60,26 @@ class BackfillTests(unittest.TestCase):
         self.assertEqual(empty['fewest_windows'], 8)
         self.assertFalse(fresh.exists())
 
+    def test_adaptive_avoids_a_greedy_overlap_and_rechecks_evidence(self):
+        # Taking 10-15 first would lose the 14-20 checkpoint.
+        for first, last in [(10, 15), (10, 13), (14, 20)]:
+            self.run_fill(start=first, end=last)
+        self.crawler.calls.clear()
+        self.assertEqual(self.run_fill(end=20, adaptive=True)['completed_windows'], [])
+        with self.store.db() as db:
+            db.execute("UPDATE scans SET record='{}' WHERE from_block=14")
+        self.run_fill(end=20, adaptive=True)
+        self.assertEqual(self.crawler.calls, [(A, 16, 20)])
+
+    def test_newest_first_resumes_partition_and_obeys_width(self):
+        paused = self.run_fill(newest_first=True, window=7, max_new_windows=1)
+        self.assertEqual(paused['status'], 'paused')
+        self.assertEqual(paused['next_window'], {'from_block': 17, 'to_block': 23})
+        self.run_fill(newest_first=True, window=7, adaptive=True)
+        self.assertEqual(self.crawler.calls, [(A, 24, 27), (A, 17, 23), (A, 10, 16)])
+        self.run_fill(window=7)
+        self.assertEqual(len(self.crawler.calls), 3)
+
     def test_windows_inclusive(self):
         r=self.run_fill()
         self.assertEqual(r['status'],'complete')
