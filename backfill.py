@@ -90,6 +90,54 @@ def plan_backfill(path, address, *, start, end, window=8):
                 resumed_windows=resumed, pending_windows=pending, limits=LIMITS)
 
 
+def _intervals(heights):
+    ranges = []
+    for n in heights:
+        if ranges and n == ranges[-1][1] + 1:
+            ranges[-1][1] = n
+        else:
+            ranges.append([n, n])
+    return ranges
+
+
+def compare_windows(path, address, *, start, end):
+    """Distinguish observed heights from exact resumable windows on a single snapshot."""
+    address = normalize_address(address)
+    _bounds(start, end, 8, 0)
+    path = Path(path)
+    hits = {height: 0 for height in range(start, end + 1)}
+    saved = set()
+    if path.exists():
+        with closing(sqlite3.connect(path.absolute().as_uri() + '?mode=ro', uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute('BEGIN')
+            spans = db.execute('SELECT DISTINCT from_block,to_block FROM scans WHERE address=? '
+                               'AND from_block<=? AND to_block>=?', (address, end, start))
+            for first, last in spans:
+                if type(first) is not int or type(last) is not int:
+                    continue
+                if not _saved_window(db, address, first, last):
+                    continue
+                saved.add((first, last))
+                for height in range(max(start, first), min(end, last) + 1):
+                    hits[height] += 1
+    coverage = dict(covered_blocks=sum(count > 0 for count in hits.values()),
+                    covered=_intervals(n for n, count in hits.items() if count),
+                    overlap=_intervals(n for n, count in hits.items() if count > 1),
+                    gaps=_intervals(n for n, count in hits.items() if not count))
+    options = []
+    for size in range(1, 9):
+        pending = [span for span in _windows(start, end, size) if span not in saved]
+        options.append(dict(window=size, pending_windows=len(pending),
+                            pending_blocks=sum(b - a + 1 for a, b in pending)))
+    # Prefer fewer windows for equal block counts, then the widest size for ties.
+    blocks = min(options, key=lambda r: (r['pending_blocks'], r['pending_windows'], -r['window']))
+    windows = min(options, key=lambda r: (r['pending_windows'], r['pending_blocks'], -r['window']))
+    return dict(status='compared', chain_id=1, address=address, from_block=start, to_block=end,
+                coverage=coverage, options=options, fewest_blocks=blocks['window'],
+                fewest_windows=windows['window'], limits=LIMITS)
+
+
 def run_backfill(store, address, *, start, end, rpc_url, window=8, retries=1,
                  crawler=crawl, sleep=time.sleep, max_new_windows=None):
     """Return a credential-free report. Failed window is never checkpointed.
@@ -151,21 +199,30 @@ def main(argv=None):
     parser.add_argument('address', help='Explicit public Ethereum address to inspect')
     parser.add_argument('--start', type=int, required=True, help='First block, inclusive')
     parser.add_argument('--end', type=int, required=True, help='Last block, inclusive; must be finalized')
-    parser.add_argument('--window', type=int, default=8)
+    parser.add_argument('--window', type=int, help='Window size in blocks (default 8).')
     parser.add_argument('--retries', type=int, default=1)
     parser.add_argument('--db', default=os.getenv('VISION_DB','./data/vision.sqlite3'))
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--compare-windows', action='store_true',
+                      help='Compare local coverage and exact checkpoint reuse at all eight sizes offline.')
     mode.add_argument('--plan', action='store_true', help='Inspect local checkpoints only, without RPC or writes.')
     mode.add_argument('--max-new-windows', type=int, help='Pause before the next unsaved window after 1–128 new windows.')
     args = parser.parse_args(argv)
+    if args.compare_windows and args.window is not None:
+        parser.error('--compare-windows examines every size. Omit --window.')
+    if args.window is None:
+        args.window = 8
     try:
         normalize_address(args.address)
         _bounds(args.start,args.end,args.window,args.retries)
         if args.max_new_windows is not None and not 1 <= args.max_new_windows <= MAX_BLOCKS:
             parser.error('Choose a limit of 1–128 new windows.')
-        if args.plan:
+        if args.plan or args.compare_windows:
             try:
-                plan = plan_backfill(args.db, args.address, start=args.start, end=args.end, window=args.window)
+                if args.compare_windows:
+                    plan = compare_windows(args.db, args.address, start=args.start, end=args.end)
+                else:
+                    plan = plan_backfill(args.db, args.address, start=args.start, end=args.end, window=args.window)
             except (OSError, sqlite3.Error):
                 print(json.dumps({'status': 'failed', 'error': 'Unable to read local checkpoints.'}))
                 return 1
