@@ -47,6 +47,12 @@ Read `coverage` to find observed heights, gaps and overlap between distinct vali
 
 Inspect `options` for the exact work remaining at each allowed window size. A saved interval that covers only part of a proposed window cannot resume it. Use the size in `fewest_blocks` to minimize the total number of heights in pending windows or `fewest_windows` to minimize pending windows. Ties favor the smaller other count, then the wider size. The counts exclude retries and do not estimate provider requests or cost. Inspect specific intervals with `--plan --window N` in place of `--compare-windows`.
 
+### Reuse different checkpoint sizes and collect recent blocks first
+
+Add `--adaptive` to the offline `--plan` command or a bounded backfill. The window size becomes a ceiling. Vision partitions the requested span to minimize blocks needing fresh observations, then new windows, then total windows. Ties favor a wider first window. Only complete, exact checkpoints inside the request can be reused. For example, if 10–14, 15–16, 17–20 and 23–25 are saved for one address, the only missing window is 21–22.
+
+Add `--newest-first` to reverse the chosen order without shifting boundaries. With blocks 30–45, `--window 6 --newest-first --max-new-windows 1` collects 42–45 first and pauses before 36–41. Rerun to continue. Use `--plan` without the pause limit to inspect the pending order offline. The default remains fixed windows from oldest to newest. The comparison table still describes the eight uniform sizes.
+
 ## Optional two-provider check for the Vault
 
 ### v1.3 capture and comparison

@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Reuse saved windows of different sizes in one backfill and choose to process the most recent window first.
+
 Model a price correction in the fictional FIFO example or reconcile a shorter period with its opening and closing lots.
 
 Find watches with new alerts or open cases and reuse a watch’s rules on another watch of the same source type.
