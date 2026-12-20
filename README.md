@@ -46,6 +46,12 @@ Both intervals are inclusive. Read the later net minus earlier net for each asse
 
 The command opens the selected index read-only. Choose `--dataset live` for locally saved observations. If either range has unscanned heights, the report lists the gaps, withholds both comparisons and exits 1. No provider is contacted. Add `--peer 0x2222222222222222222222222222222222222222` to compare the sample Treasury alone. Address coverage still applies to the original address. Add `--per-block` to compare windows of different lengths. Each asset keeps its totals and gains an exact net rate for each interval and the later rate minus the earlier rate. Rates divide by every block in the inclusive interval, including blocks without matches. A value like `1750000000000000000/3` is an exact fraction of raw units per block.
 
+## Inspect the bundled Vault receipts offline
+
+Use `python3 transfer_review.py --flows` to total raw transfers by contract and counterparty across the three saved blocks. Each address includes the block, transaction and log references. A verified empty block is listed separately. An unavailable or mismatched observation prevents a combined total.
+
+Compare `python3 transfer_review.py --explain-log 22431084 136` with the same command at index `138`. The first log records an approval and the second records a transfer. The report shows the receipt outcome, topic count, signature, Vault position and the matched transfer or exclusion reasons. The index starts at zero across the block. Both commands use only the bundled data and retain the packet digest.
+
 ## Compare Balancer Vault replays
 
 The [local dashboard](http://127.0.0.1:8765/replay/) compares archived Ethereum receipts, a constructed importer replay and dated provider observations for three pinned blocks. For the Vault, the archive found two matching logs in block 22,431,084, two in 17,034,870 and none in 17,034,869. A missing observation is not a zero. The capture summary counts confirmed attempts even if the provider failed to respond. Missing or unreadable attempt flags are reported separately as unknown. Pick a cell to inspect the underlying evidence. A row with two valid addresses unrelated to the Vault is marked outside Vault scope. An unreadable address leaves the direction unavailable.

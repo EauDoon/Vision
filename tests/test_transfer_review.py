@@ -77,6 +77,35 @@ class TransferReviewTests(unittest.TestCase):
         cls.archive = {b["number"]: b for b in manifest["blocks"]}
         cls.packet = build_packet()
 
+    def test_flows_use_checked_rows_and_keep_counterparties_and_empty_blocks(self):
+        from transfer_review import flow_summary
+        report = flow_summary(self.packet)
+        self.assertEqual(report["verified_zero"], [17034869])
+        assets = {g["contract"]:g for g in report["assets"]}
+        self.assertEqual(assets[WETH]["net_raw"], "91433410975363818")
+        self.assertEqual(assets[RETH]["net_raw"], "-85632388714428150")
+        self.assertEqual({r["address"] for r in assets[RETH]["counterparties"]}, {RECIPIENT_2023, RECIPIENT_2025})
+        for status in ("unavailable", "mismatch"):
+            incomplete = copy.deepcopy(self.packet)
+            incomplete["blocks"][2]["status"] = status
+            with self.assertRaises(ValueError):
+                flow_summary(incomplete)
+
+    def test_log_explanations_distinguish_an_approval_from_a_transfer(self):
+        from transfer_review import explain_log
+        approval = explain_log(22431084, 136)
+        self.assertEqual(approval["topic"], APPROVAL)
+        self.assertEqual(approval["vault_positions"], ["spender"])
+        self.assertIn("Approval", approval["reasons"][0])
+        self.assertFalse(approval["included"])
+        self.assertIsNone(approval["row"])
+        credit = explain_log(22431084, 138)
+        self.assertEqual(credit["vault_positions"], ["recipient"])
+        self.assertEqual(credit["row"]["raw_amount"], ROWS[22431084][0][-1])
+        self.assertEqual(credit["tx_hash"], approval["tx_hash"])
+        with self.assertRaises(ValueError):
+            explain_log(17034869, 208)
+
     def test_full_rows_block_hash_archive_pins_and_coverage(self):
         reviews = self.packet["blocks"]
         self.assertCountEqual([b["block_number"] for b in reviews], BLOCKS)
