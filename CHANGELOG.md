@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Compare standalone fictional resolution ZIPs and reissue the original open questions from an archive alone.
+
 Find observed fictional transfers absent from case exports and calculate the minimum opening quantity for each asset in order.
 
 Model an additional fictional sale across FIFO lots and diagnose the first inventory shortfall when source events are omitted.
