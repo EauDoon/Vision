@@ -170,6 +170,10 @@ def command_line():
         command.add_argument("--expect-right-sha256" if command is compare else "--expect-head-sha256",
                              dest="expect_head_sha256", required=command is amend, metavar="DIGEST",
                              help="Expected current revision checksum, or the archived final checksum for the first amendment")
+    amend_export.add_argument("--revision", type=int, metavar="N",
+                              help="Recover a fictional snapshot by number. Zero selects the archived resolution.")
+    amend_check.add_argument("--backlog", action="store_true",
+                             help="Track open fictional questions at every revision.")
     amend_export.add_argument("--zip", action="store_true", help="Bundle the corrected final with the five original inputs")
     compare.add_argument("--triage", action="store_true", help="Group final differences by state, judgment and reason")
     compare.add_argument("left", metavar="LEFT.json")
@@ -344,8 +348,11 @@ def amendment_command(args):
         write_new(args.output, packet_bytes(revised))
         print("Amendment head SHA-256", revised["head_sha256"])
         return
-    report, final = resolution_amendments.inspect(base, history, args.expect_head_sha256)
     if args.command == "export-amended":
+        if args.revision is None:
+            _, final = resolution_amendments.inspect(base, history, args.expect_head_sha256)
+        else:
+            final = resolution_amendments.snapshot_at(base, history, args.revision, args.expect_head_sha256)
         data = packet_bytes(final)
         if args.zip:
             data, _ = resolution_archive.repack_final(archive, data, final["sha256"])
@@ -354,6 +361,11 @@ def amendment_command(args):
         if args.zip:
             print("Archive SHA-256", hashlib.sha256(data).hexdigest())
     else:
+        report, _ = resolution_amendments.inspect(base, history, args.expect_head_sha256)
+        if args.backlog:
+            if base["reconciliation"]["watch"]["source"] != "synthetic":
+                raise ValueError("Choose a fictional watch exchange.")
+            report = resolution_amendments.backlog(report)
         write_report(args, report, amendment_report)
 
 

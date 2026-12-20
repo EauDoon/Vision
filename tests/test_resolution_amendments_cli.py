@@ -115,6 +115,27 @@ class ResolutionAmendmentCLI(unittest.TestCase):
         self.rejected(*args, "--only", "1")
         self.rejected(*args, "--only", "3", "--only", "3")
 
+    def test_revision_export_reconstructs_prior_bytes_and_checks_current_head(self):
+        one, two = self.history()
+        cli.ok(self.d, "export-amended", "base.zip", "one.json", "--zip", "-o", "expected.zip")
+        args = ("export-amended", "base.zip", "two.json", "--revision")
+        cli.ok(self.d, *args, "1", "--expect-head-sha256", two["head_sha256"], "--zip", "-o", "prior.zip")
+        self.assertEqual((self.d/"expected.zip").read_bytes(), (self.d/"prior.zip").read_bytes())
+        self.rejected(*args, "1", "--expect-head-sha256", one["head_sha256"])
+        self.rejected(*args, "-1")
+        self.rejected(*args, "3")
+
+    def test_backlog_detects_reopened_question_and_ignores_reason_only_edits(self):
+        _, two = self.history()
+        self.amend("two.json", two["head_sha256"], "Third desk", "Clarify",
+                   ("--keep-open", "4", "Need more context."), "three.json")
+        doc = json.loads(cli.ok(self.d, "check-amendments", "base.zip", "three.json", "--backlog", "--format", "json"))
+        self.assertEqual(doc["continuously_open"], [3, 4])
+        self.assertEqual(doc["reopened_now"], [2])
+        self.assertEqual(doc["steps"][1]["completed"], [2])
+        self.assertEqual(doc["steps"][2]["reopened"], [2])
+        self.assertEqual(doc["steps"][3], dict(number=3, open=[2, 3, 4], completed=[], reopened=[]))
+
     def test_corrected_exchange_matches_manual_restore_and_repack(self):
         one, two = self.history()
         args = ("export-amended", "base.zip", "one.json", "--expect-head-sha256", one["head_sha256"])
