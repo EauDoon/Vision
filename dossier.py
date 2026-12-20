@@ -258,7 +258,40 @@ def _peer_nets(packet):
     return amounts
 
 
-def compare_windows(db, address, dataset, before, after, asset=None, *, peer=None, per_block=False):
+def _drivers(left, right):
+    """Include every non-self flow, even if a peer was present in both windows."""
+    totals = {}
+    for side, packet in enumerate((left, right)):
+        for event in packet["events"]:
+            if event["direction"] == "self":
+                continue
+            key = event["asset_id"], event["peer"]
+            pair = totals.setdefault(key, [0, 0])
+            pair[side] += int(event["raw_amount"]) * (1 if event["direction"] == "in" else -1)
+    rows = [dict(asset=asset, peer=peer, before_net=str(a), after_net=str(b), delta=str(b-a))
+            for (asset, peer), (a, b) in totals.items()]
+    return sorted(rows, key=lambda r: (r["asset"], -abs(int(r["delta"])), r["peer"] or ""))
+
+
+def _peak(packet, width):
+    """Find the earliest densest interval without materializing empty heights."""
+    events = packet["events"]
+    if not events:
+        return None
+    left = best = 0
+    for right, event in enumerate(events):
+        start = max(packet["start"], event["block_number"] - width + 1)
+        while events[left]["block_number"] < start:
+            left += 1
+        if right - left + 1 > best:
+            best = right - left + 1
+            first, offset = start, left
+    return dict(start=first, end=first + width - 1, events=best,
+                event_ids=[e["id"] for e in events[offset:offset+best]])
+
+
+def compare_windows(db, address, dataset, before, after, asset=None, *, peer=None, per_block=False,
+                    drivers=False, peak_blocks=None):
     """Read both windows in one transaction. Only compare covered observations."""
     def scope(bounds):
         return parse_scope({"address": [address], "dataset": [dataset], "start": [str(bounds[0])],
@@ -267,6 +300,11 @@ def compare_windows(db, address, dataset, before, after, asset=None, *, peer=Non
     first, second = scope(before), scope(after)
     if first[3] >= second[2]:
         raise ValueError("Choose ordered, nonoverlapping block windows.")
+    if (drivers or peak_blocks is not None) and dataset != "synthetic":
+        raise ValueError("Choose the synthetic dataset for drivers or peak intervals.")
+    if peak_blocks is not None and (type(peak_blocks) is not int or peak_blocks < 1 or
+                                    any(peak_blocks > s[3] - s[2] + 1 for s in (first, second))):
+        raise ValueError("Choose a positive peak width that fits inside both windows.")
     db.execute("BEGIN")
     try:
         left, right = _snapshot(db, *first), _snapshot(db, *second)
@@ -311,6 +349,11 @@ def compare_windows(db, address, dataset, before, after, asset=None, *, peer=Non
         changes.append(dict(asset=key[0], peer=key[1], change=change,
                             before_net=str(earlier[key]) if key in earlier else None,
                             after_net=str(later[key]) if key in later else None))
+    if drivers:
+        report["drivers"] = _drivers(left, right)
+    if peak_blocks is not None:
+        report["peak_blocks"] = peak_blocks
+        report["peaks"] = [_peak(p, peak_blocks) for p in (left, right)]
     report.update(status="compared", peer_changes=changes)
     return report
 
@@ -331,12 +374,15 @@ def main(argv=None):
     parser.add_argument("--asset", help="Optional contract address or native:ETH")
     parser.add_argument("--peer", help="Limit both windows to the same counterparty address")
     parser.add_argument("--per-block", action="store_true", help="Add exact net raw units per inclusive block")
+    parser.add_argument("--drivers", action="store_true", help="Attribute each synthetic net change by peer")
+    parser.add_argument("--peak-blocks", type=int, metavar="N", help="Find the busiest N blocks in each synthetic window")
     args = parser.parse_args(argv)
     try:
         with closing(sqlite3.connect(args.db.absolute().as_uri() + "?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
             report = compare_windows(db, args.address, args.dataset, args.before, args.after, args.asset,
-                                     peer=args.peer, per_block=args.per_block)
+                                     peer=args.peer, per_block=args.per_block,
+                                     drivers=args.drivers, peak_blocks=args.peak_blocks)
     except (ValueError, OSError, sqlite3.Error) as exc:
         parser.error(str(exc))
     print(json.dumps(report, indent=2))
