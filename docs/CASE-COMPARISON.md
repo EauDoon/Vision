@@ -56,3 +56,9 @@ Both reports accept a single verified export or up to four distinct cases with m
 Run `python3 compare_cases.py earlier.json later.json --impact` to add two tables. The first compares net raw amounts per asset across linked transfers. A second rule matching a transfer already attached adds no amount. The second table lists events entering or leaving review, changing reasons or remaining pending. Closing a case can still leave unreviewed alerts. Swapping the files reverses the comparison.
 
 Use `--format json` for `vision/watch-case-impact@1` or `--format html` for a printable report. A divergent history or different scope withholds both tables and returns a null impact in JSON. The original report stays available without `--impact`.
+
+## Recover the context of a fictional watch
+
+Run `python3 watch_cases.py --verify case.json --report fixture-context` to see observed sample transfers absent from the export. Add `--with-case other.json` to combine cases from the same watch and coverage. The report preserves multiple links to the same transfer, including dismissed alerts. An unlinked transfer might still have been reviewed elsewhere.
+
+Choose `--report fixture-funding` to find the minimum hypothetical opening quantity that keeps each asset nonnegative at every observed step. A later credit cannot cover an earlier debit. The result shows the first deficit, running changes and closing quantity after that opening amount. Both reports require the bundled synthetic watch. They omit unseen heights and make no claims about actual holdings.
