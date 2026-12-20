@@ -188,6 +188,41 @@ class WatchHTTP(unittest.TestCase):
                     f"inbox/{wid}?rule=0", f"inbox/{wid}?q=archive", f"cases/{wid}?rule=1"):
             self.assertEqual(self.call(bad)[0], 400)
 
+    def test_rule_impact_replays_both_predicates_without_requiring_alerts(self):
+        wid = self.watch()
+        self.ok("advance", dict(watch_id=wid))
+        self.ok("advance", dict(watch_id=wid))
+        rule = self.ok("rule", dict(watch_id=wid, name="In", direction="in", asset="native", min_raw="1"))
+        proposal = dict(watch_id=wid, rule_id=rule["id"], direction="any",
+                        asset="native", min_raw="500000000000000000")
+        change = self.ok("compare-rule", proposal)
+        for key, index in [("retained", 1), ("added", 2), ("removed", 5)]:
+            self.assertEqual([e["event_id"] for e in change[key]], [f"fixture:eth:{index}"])
+        self.assertEqual(self.ok(f"inbox/{wid}"), [])
+        self.assertEqual(self.call("compare-rule", dict(proposal, watch_id=self.watch()))[0], 400)
+        self.assertEqual(self.call("compare-rule", dict(proposal, min_raw="1.5"))[0], 400)
+
+    def test_replacement_rechecks_coverage_and_preserves_the_reviewed_alert(self):
+        wid = self.watch()
+        rule = self.ok("rule", dict(watch_id=wid, name="In", direction="in", asset="native", min_raw="1"))
+        draft = dict(watch_id=wid, rule_id=rule["id"], direction="out", asset="native", min_raw="1")
+        self.ok("advance", dict(watch_id=wid))
+        partial = self.ok("compare-rule", draft)
+        self.ok("advance", dict(watch_id=wid))
+        old = f"inbox/{wid}?rule={rule['id']}"
+        self.ok("triage", dict(alert_id=self.ok(old)[0]["id"], status="reviewed"))
+        history = self.ok(old)
+        replace = dict(draft, name="Out", revision=partial["revision"])
+        self.assertEqual(self.call("replace-rule", replace)[0], 400)
+        replace["revision"] = self.ok("compare-rule", draft)["revision"]
+        self.assertEqual(self.call("replace-rule", dict(replace, name="In"))[0], 400)
+        self.assertEqual(self.ok(f"rules/{wid}"), [rule])
+        result = self.ok("replace-rule", replace)
+        self.assertEqual(result["created"], 1)
+        self.assertEqual(self.ok(old), history)
+        self.assertEqual(self.call("replace-rule", replace)[0], 400)
+        self.assertEqual([r["enabled"] for r in self.ok(f"rules/{wid}")], [False, True])
+
     def test_unsaved_rule_preview_and_independent_evaluation(self):
         wid = self.watch()
         self.ok("advance", {"watch_id": wid})
