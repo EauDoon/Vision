@@ -180,3 +180,84 @@ def demo_case():
         ("reward-4", "2026-04-01T12:00:00Z", "income", "0.1", "1800"),
     ]
     return {"case_id": "SYNTHETIC-001", "currency": "USD", "period": {"start": "2026-01-01", "end": "2026-12-31"}, "as_of": "2027-01-01T00:00:00Z", "declared": {"realized_gains": "2000", "income": "100"}, "events": [{"id": eid, "timestamp": timestamp, "kind": kind, "asset": "DEMO-ETH", "quantity": quantity, "unit_price": price, "price_source": f"synthetic://prices/{eid}", "source_ref": f"synthetic://ledger/{eid}"} for eid, timestamp, kind, quantity, price in events]}
+
+
+def demo_lots():
+    """Rejoin every fictional acquisition to its in-period matches and open basis."""
+    case = demo_case()
+    result = reconcile(case)
+    if result["status"] != "illustrative":
+        raise ValueError("The sample lacks complete lot evidence.")
+    matches = defaultdict(list)
+    for sale in result["disposals"]:
+        for match in sale["matches"]:
+            matches[match["acquisition_id"]].append(match)
+    open_lots = {lot["acquisition_id"]: lot for lot in result["lots"]}
+    rows = []
+    with localcontext() as context:
+        context.prec = 110
+        for event in case["events"]:
+            if event["kind"] not in ("acquisition", "income"):
+                continue
+            ident = event["id"]
+            used = sum((Decimal(item["quantity"]) for item in matches[ident]), Decimal(0))
+            cost = sum((Decimal(item["basis"]) for item in matches[ident]), Decimal(0))
+            remaining = Decimal(open_lots.get(ident, {}).get("remaining_quantity", "0"))
+            if used + remaining != Decimal(event["quantity"]):
+                raise ValueError("The sample has uses outside the reported period.")
+            rows.append(dict(case_id=case["case_id"], currency=case["currency"], asset=event["asset"],
+                             acquisition_id=ident, acquired=event["quantity"], unit_basis=event["unit_price"],
+                             used_quantity=_string(used), used_basis=_string(cost),
+                             remaining_quantity=_string(remaining),
+                             remaining_basis=_string(remaining * Decimal(event["unit_price"])),
+                             source_ref=event["source_ref"], price_source=event["price_source"]))
+    return rows
+
+
+def demo_scenarios(options):
+    """Evaluate named alternatives independently against the same fictional events."""
+    if not 1 <= len(options) <= 32:
+        raise ValueError("Supply between one and 32 scenarios.")
+    seen, rows = set(), []
+    for label, gains, income in options:
+        name = _text(label, "scenario name", 80).strip()
+        if name.casefold() in seen:
+            raise ValueError("Choose a different name for each scenario.")
+        seen.add(name.casefold())
+        case = demo_case()
+        case["declared"] = {"realized_gains": gains, "income": income}
+        result = reconcile(case)
+        if result["status"] != "illustrative":
+            raise ValueError(name + " - " + ", ".join(result["issues"]))
+        differences = result["differences"]
+        rows.append(dict(name=name, declared=result["declared"], differences=differences,
+                         matches={key: Decimal(value) == 0 for key, value in differences.items()}))
+    return dict(dataset="synthetic", currency=case["currency"], case_id=case["case_id"],
+                reconstructed=result["totals"], scenarios=rows, limitations=result["limitations"])
+
+
+def main(argv=None):
+    import argparse
+    import csv
+    import sys
+
+    parser = argparse.ArgumentParser(description="Review the bundled fictional FIFO example offline.")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--lots", action="store_true", help="Write a CSV of used and remaining basis by lot.")
+    mode.add_argument("--scenario", action="append", nargs=3, metavar=("NAME", "GAINS", "INCOME"),
+                      help="Compare declared decimal amounts in USD. Repeat for up to 32 alternatives.")
+    args = parser.parse_args(argv)
+    try:
+        if args.lots:
+            rows = demo_lots()
+            writer = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]), lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(rows)
+        else:
+            print(json.dumps(demo_scenarios(args.scenario), indent=2))
+    except ValueError as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()
