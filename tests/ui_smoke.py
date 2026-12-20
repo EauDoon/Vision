@@ -116,6 +116,25 @@ def exercise_index_states(page, expect, base):
     page.locator("#ledger-reset").click()
     expect(page.locator("#event-rows tr")).to_have_count(6)
 
+    page.locator("#ledger-since").fill("2025-03-17T09:30:00Z")
+    page.get_by_role("button", name="Apply filters", exact=True).click()
+    expect(page.locator("#no-events")).to_contain_text("Clear filters")
+    page.locator("#ledger-since").fill("2025-03-12T09:30:00Z")
+    page.locator("#ledger-until").fill("2025-03-15T09:30:00Z")
+    page.get_by_role("button", name="Apply filters", exact=True).click()
+    expect(page.locator("#event-rows tr")).to_have_count(3)
+    page.locator("#ledger-reset").click()
+    expect(page.locator("#event-rows tr")).to_have_count(6)
+    page.locator("#ledger-asset").fill("native")
+    page.locator("#ledger-order").select_option("largest")
+    page.get_by_role("button", name="Apply filters", exact=True).click()
+    expect(page.locator("#event-rows tr")).to_have_count(3)
+    with page.expect_download() as ranked:
+        export.click()
+    ranked_view = json.loads(Path(ranked.value.path()).read_text())["snapshot"]
+    assert [row["block_number"] for row in ranked_view["events"]] == [1100001, 1100002, 1100005]
+    page.locator("#ledger-reset").click()
+    expect(page.locator("#event-rows tr")).to_have_count(6)
     page.locator("#ledger-peer").fill("0x" + "33" * 20)
     expect(export).to_be_disabled()
     page.get_by_role("button", name="Apply filters", exact=True).click()

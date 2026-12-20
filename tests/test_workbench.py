@@ -46,6 +46,36 @@ class Workbench(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_ledger_shift_is_half_open_and_survives_export(self):
+        path = "?dataset=synthetic&q=" + DEMO_ADDRESS + "&since=2025-03-12T09:30:00Z&until=2025-03-15T09:30:00Z"
+        for suffix, expected in [("", [4,3,2]), ("&direction=in", [3])]:
+            result = self.req("/api/search"+path+suffix)[1]
+            self.assertEqual([e["block_number"] - 1100000 for e in result["events"]], expected)
+            self.assertEqual(self.req("/api/search-export"+path+suffix)[1]["snapshot"], result)
+        for bad in ("?since=2025-02-29T00:00:00Z", "?since=2025-03-12T09:30:00Z&until=2025-03-12T09:30:00Z",
+                    "?order=largest", "?asset=native&order=unknown"):
+            self.assertEqual(self.req("/api/search"+bad)[0], 400)
+
+    def test_largest_amount_uses_decimal_digits_and_stable_ties(self):
+        from store import sample_events
+        account = "0x" + "fa"*20
+        sample = dict(next(sample_events()), to_address=account)
+        def cleanup():
+            with self.store.db() as db:
+                db.execute("DELETE FROM events WHERE dataset='live' AND to_address=? AND id LIKE 'amount:%'", (account,))
+        self.addCleanup(cleanup)
+        with self.store.db() as db:
+            for i in range(103):
+                amount = 2**100 + (1 if i > 0 else 0)
+                Store.insert_event(db, "live", dict(sample, id=f"amount:{i:03d}", raw_amount=str(amount)))
+        query = "?q=" + account + "&dataset=live&asset=native&order=largest"
+        first = self.req("/api/search" + query)[1]
+        self.assertEqual(first["events"][0]["id"], "amount:001")
+        suffix = "&after=" + quote(first["next_after"])
+        page = self.req("/api/search" + query + suffix)[1]
+        self.assertEqual([e["id"] for e in page["events"]], ["amount:101", "amount:102", "amount:000"])
+        self.assertEqual(self.req("/api/search-export" + query + suffix)[1]["snapshot"], page)
+
     def test_ledger_address_pair_scopes_both_endpoints(self):
         from store import VAULT
         query = "?dataset=synthetic&q=eip155:1:" + DEMO_ADDRESS + "&peer=" + VAULT
