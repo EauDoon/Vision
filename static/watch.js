@@ -141,7 +141,47 @@ function drawWatch(changed) {
   }
 }
 
+async function compareDraft(rule) {
+  const output = $("draft-result");
+  output.replaceChildren();
+  const proposal = {...draftRule(),rule_id:rule.id};
+  const impact = await api("compare-rule", proposal);
+  const c = impact.coverage;
+  output.append(el("p", "Compared with " + rule.name + " across " + c.observed_blocks +
+    " of " + c.requested_blocks + " observed blocks. Only saved observations are included."));
+  for (const key of ["retained", "added", "removed"]) {
+    const details = el("details");
+    details.append(el("summary", impact[key].length + " " + key));
+    const list = el("ul");
+    for (const row of impact[key]) {
+      list.append(el("li", "Block " + row.block_number + " · " + row.direction + " · " +
+        row.raw_amount + " raw " + row.asset + " · " + row.event_id));
+    }
+    details.append(list);
+    output.append(details);
+  }
+  const name = $("rule-name").value.trim();
+  if (!name) {
+    output.append(el("p", "To replace the rule, enter a new name and compare again."));
+  } else {
+    output.append(el("p", "Replacement pauses " + rule.name + " and evaluates " + name +
+      " on all saved blocks. Previous alerts and their reviews stay in the inbox. Retained matches receive new alerts."));
+    output.append(button("Replace with " + name, async () => {
+      const result = await api("replace-rule", {...proposal, name, revision:impact.revision});
+      $("rule-name").value = "";
+      $("inbox-rule").value = "";
+      $("inbox-filter").value = $("inbox-linked").value = "";
+      await load();
+      $("inbox-rule").value = String(result.rule_id);
+      await drawAlerts();
+      return rule.name + " paused. " + name + " created with " + result.created + " alerts.";
+    }));
+  }
+  return "Comparison only. No rule or alerts saved.";
+}
+
 async function drawRules() {
+  $("draft-result").replaceChildren();
   const rows = await api("rules/" + watchId);
   const filter = $("inbox-rule");
   const selected = filter.value;
@@ -160,6 +200,7 @@ async function drawRules() {
       return "Rule updated.";
     }));
     if (rule.enabled) {
+      item.append(button("Compare with draft", () => compareDraft(rule)));
       item.append(button("Evaluate this rule", async () => {
         const result = await api("evaluate-rule", {watch_id:watchId, rule_id:rule.id});
         $("inbox-rule").value = String(rule.id);
