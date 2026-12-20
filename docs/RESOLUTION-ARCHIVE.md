@@ -4,6 +4,12 @@ A recipient needs six inputs to reproduce a sender’s final follow-up review. A
 
 **The archive contains the entire original case.** The handoff embeds the source export, including attachments, observations and notes outside the final questions. The copies of the returns include reviewer notes and the decision records include the sender’s reasons. Anyone with the ZIP can read these files using an ordinary ZIP reader. Account for the entire case when deciding who may receive it.
 
+## Read the exchange without extracting files
+
+Run `python3 incident_handoff.py inspect-resolution exchange.zip` for the same verified report as `check-resolution` on the six original files. Both `--expect-archive-sha256` and `--expect-resolution-sha256` apply. Use `--format json` for machine-readable output or `-o review.txt` to save a new file.
+
+Add `--worklist` to either reader to plan the next review. It groups open questions by evidence event. Each question keeps its original number, alert, evidence reference and sender’s reason. The list distinguishes an accepted comparison still awaiting review, a declined comparison, a question left unresolved before follow-up and an unresolved return. Multiple questions about one event count as one event. A retained finding or completed review stays in the full report. Neither command updates the case.
+
 ## Pack and restore
 
 Pass the original two returns in their recorded left/right order, followed by the first sender decision, the detached response to the follow-up, and the final sender record.
