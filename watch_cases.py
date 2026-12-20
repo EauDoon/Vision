@@ -8,7 +8,7 @@ import re
 
 from chain import DEFAULT_HOSTS, normalize_address
 from store import DEMO_ADDRESS, FIELDS, HASH, digest, encode, now, sample_events
-from watch_collection import EVENT_BUDGET, FIXTURE_END, FIXTURE_START, LIMITS, WINDOW, _fixture_hash
+from watch_collection import EVENT_BUDGET, FIXTURE_END, FIXTURE_START, LIMITS, WINDOW, _fixture_hash, _ranges
 
 DIRECTIONS = ("any", "in", "out", "self")
 INBOX_STATES = ("new", "reviewed", "dismissed")
@@ -134,10 +134,19 @@ def _direction(event, address):
     raise ValueError("Event lies outside this watch.")
 
 
+def _mismatches(rule, direction, event):
+    reasons = []
+    if rule["direction"] not in ("any", direction):
+        reasons.append("direction")
+    if rule["asset"] != (event["contract"] or "native"):
+        reasons.append("asset")
+    elif int(_amount(event["raw_amount"])) < int(rule["min_raw"]):
+        reasons.append("below minimum")
+    return reasons
+
+
 def _matches(rule, direction, event):
-    return (rule["direction"] in ("any", direction)
-            and rule["asset"] == (event["contract"] or "native")
-            and int(_amount(event["raw_amount"])) >= int(rule["min_raw"]))
+    return not _mismatches(rule, direction, event)
 
 
 def _history(db, case_id, action, text="", alert_id=None):
@@ -218,6 +227,41 @@ class Casework:
             _scope(db, watch_id)
             return [dict(r, enabled=bool(r["enabled"])) for r in db.execute(
                 "SELECT * FROM case_rules WHERE watch_id=? ORDER BY id", (watch_id,))]
+
+    def rule_coverage(self, watch_id):
+        """Show which saved blocks each predicate still needs to process."""
+        with self.store.db() as db:
+            db.execute("BEGIN")
+            coverage = self.collection.overview_in(db, _id(watch_id))["coverage"]
+            heights = [n for first, last in coverage["observed_ranges"] for n in range(first, last + 1)]
+            rules = []
+            for row in db.execute("SELECT * FROM case_rules WHERE watch_id=? ORDER BY id", (watch_id,)):
+                seen = {b[0] for b in db.execute(
+                    "SELECT block_number FROM case_rule_blocks WHERE rule_id=?", (row["id"],))}
+                pending = [n for n in heights if n not in seen]
+                rules.append(dict(row, enabled=bool(row["enabled"]), pending_blocks=len(pending),
+                                  pending_ranges=_ranges(pending)))
+            return dict(watch_id=watch_id, coverage=coverage, rules=rules)
+
+    def explain_event(self, watch_id, event_id):
+        """Keep predicate matches separate from actual evaluation and alert status."""
+        with self.store.db() as db:
+            db.execute("BEGIN")
+            saved = self.collection.replay_in(db, _id(watch_id))
+            event = next((e for e in saved["events"] if e["id"] == event_id), None)
+            if event is None:
+                raise ValueError("Choose an observed event in this watch.")
+            side = _direction(event, saved["address"])
+            rules = []
+            for rule in db.execute("SELECT * FROM case_rules WHERE watch_id=? ORDER BY id", (watch_id,)):
+                reasons = _mismatches(rule, side, event)
+                checked = db.execute("SELECT 1 FROM case_rule_blocks WHERE rule_id=? AND block_number=?",
+                                     (rule["id"], event["block_number"])).fetchone()
+                alert = db.execute("SELECT id,status FROM case_alerts WHERE watch_id=? AND rule_id=? AND event_id=?",
+                                   (watch_id, rule["id"], event["id"])).fetchone()
+                rules.append(dict(rule_id=rule["id"], name=rule["name"], enabled=bool(rule["enabled"]),
+                                  evaluated=bool(checked), reasons=reasons, alert=dict(alert) if alert else None))
+            return dict(watch_id=watch_id, event_id=event_id, rules=rules)
 
     def set_rule(self, rule_id, enabled):
         if type(enabled) is not bool:

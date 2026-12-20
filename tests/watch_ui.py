@@ -240,6 +240,13 @@ def exercise_watch(page, expect, base, root):
     expect(page.locator("#alerts")).to_contain_text("Incoming ETH")
     expect(page.locator("#alerts > li")).to_have_count(2)
     expect(page.locator("#workspace")).not_to_have_attribute("aria-busy", "true")
+    expect(incoming).to_contain_text("8 of 8 saved blocks evaluated")
+    page.get_by_role("button", name="Replay saved blocks").click()
+    detail = page.locator("#replay-output details").filter(has_text="Inspect event fixture:eth:1")
+    detail.locator("summary").click()
+    detail.get_by_role("button", name="Explain alerts").click()
+    expect(detail.locator("ul")).to_contain_text("Incoming ETH (paused) · Matches · evaluated · Alert #")
+    expect(detail.locator("ul")).to_contain_text("Vault outflow · Mismatch · direction")
     for width in (1440, 768, 390, 320):
         page.set_viewport_size({"width": width, "height": 900})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"Watch page overflow at {width}px"
