@@ -301,6 +301,49 @@ def demo_period(start, end):
                 income_events=closing["income_events"], limitations=closing["limitations"])
 
 
+def demo_sale(timestamp, quantity, unit_price):
+    """Replay one additional fictional sale, ordered after any same-time source row."""
+    case = demo_case()
+    when = _instant(timestamp, "sale timestamp")
+    if not case["period"]["start"] <= when.date().isoformat() <= case["period"]["end"]:
+        raise ValueError("Choose a sale within the fictional year.")
+    event = dict(id="extra-sale", kind="disposal", timestamp=timestamp,
+                 asset=case["events"][0]["asset"], quantity=quantity, unit_price=unit_price,
+                 source_ref="hypothetical://ledger/extra-sale", price_source="hypothetical://prices/extra-sale")
+    case["events"].append(event)
+    report = _illustration(case)
+    sale = next(row for row in report["disposals"] if row["event_id"] == event["id"])
+    return dict(dataset="synthetic", hypothetical=True, case_id=case["case_id"], currency=case["currency"],
+                event=event, sale=sale, totals=report["totals"], closing=_inventory(report["lots"]),
+                limitations=report["limitations"])
+
+
+def demo_omissions(identifiers):
+    """Separate the earliest missing quantity from any financial reconstruction."""
+    case = demo_case()
+    known = {event["id"] for event in case["events"]}
+    if not identifiers or len(set(identifiers)) != len(identifiers) or not set(identifiers) <= known:
+        raise ValueError("Choose one or more distinct sample event IDs.")
+    case["events"] = [e for e in case["events"] if e["id"] not in identifiers]
+    result = dict(dataset="synthetic", hypothetical=True, case_id=case["case_id"], currency=case["currency"],
+                  omitted=list(identifiers), status="blocked", shortfall=None,
+                  totals=None, closing=None, limitations=list(LIMITATIONS))
+    balances = defaultdict(Decimal)
+    with localcontext() as context:
+        context.prec = 110
+        for event in sorted(case["events"], key=lambda e: _instant(e["timestamp"], "timestamp")):
+            asset, amount = event["asset"], Decimal(event["quantity"])
+            available = balances[asset]
+            if event["kind"] == "disposal" and amount > available:
+                result["shortfall"] = dict(event_id=event["id"], asset=asset, required=_string(amount),
+                                           available=_string(available), missing=_string(amount - available))
+                return result
+            balances[asset] += -amount if event["kind"] == "disposal" else amount
+    report = _illustration(case)
+    result.update(status=report["status"], totals=report["totals"], closing=_inventory(report["lots"]))
+    return result
+
+
 def main(argv=None):
     import argparse
     import csv
@@ -315,6 +358,10 @@ def main(argv=None):
                       help="Model a hypothetical unit price for a sample event. Repeat for different IDs.")
     mode.add_argument("--period", nargs=2, metavar=("START", "END"),
                       help="Show opening and closing lots and activity for inclusive UTC dates in 2026.")
+    mode.add_argument("--sale", nargs=3, metavar=("UTC", "QUANTITY", "USD"),
+                      help="Model an additional fictional disposal and inspect the matched lots.")
+    mode.add_argument("--omit", action="append", metavar="EVENT",
+                      help="Remove a sample source and locate missing inventory. Repeat for distinct IDs.")
     args = parser.parse_args(argv)
     try:
         if args.lots:
@@ -322,6 +369,10 @@ def main(argv=None):
             writer = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]), lineterminator="\n")
             writer.writeheader()
             writer.writerows(rows)
+        elif args.sale:
+            print(json.dumps(demo_sale(*args.sale), indent=2))
+        elif args.omit:
+            print(json.dumps(demo_omissions(args.omit), indent=2))
         elif args.price:
             print(json.dumps(demo_prices(args.price), indent=2))
         elif args.period:
