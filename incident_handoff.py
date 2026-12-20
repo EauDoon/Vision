@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 from file_output import write_new
-from handoff_packet import build, read_checked, read_source
+from handoff_packet import build, inspect_packet, read_checked, read_source
 import handoff_review
 from reviewer_response import build_response, check_response, read_response
 import reviewer_response_report
@@ -45,6 +45,52 @@ def restore_inputs(destination, members):
             # Only remove our empty reservation. Existing and concurrently created files survive.
             destination.rmdir()
             raise
+
+
+def _sample_exchange(path):
+    members, _, reconciled, final = resolution_archive.unpack_verified(resolution_archive.read_archive(path))
+    if reconciled["watch"]["source"] != "synthetic":
+        raise ValueError("Choose a fictional watch exchange.")
+    return members, followup_resolution.verify_resolution(reconciled, final)
+
+
+def compare_resolutions(left, right):
+    """Compare final judgments with identical upstream evidence in file order."""
+    _, a = _sample_exchange(left)
+    _, b = _sample_exchange(right)
+    def sources(report):
+        return {k:v for k,v in report["source"].items() if k != "resolution_sha256"}
+    if sources(a) != sources(b):
+        raise ValueError("Choose exchanges with the same original evidence, returns and decision.")
+    before, after = set(a["queues"]["open"]), set(b["queues"]["open"])
+    changes = [dict(number=x["number"], question=x["question"], left=x["resolution"], right=y["resolution"])
+               for x, y in zip(a["questions"], b["questions"]) if x["resolution"] != y["resolution"]]
+    return dict(schema="vision/sample-resolution-comparison@1", left=a["source"], right=b["source"],
+                closed=sorted(before - after), reopened=sorted(after - before), still_open=sorted(before & after),
+                retained=b["queues"]["prior_retained"], changes=changes,
+                scope="Fictional snapshots in file order. No chronology or shared history is inferred.")
+
+
+def reissue_open(args):
+    members, report = _sample_exchange(args.archive)
+    numbers = report["queues"]["open"]
+    if args.only:
+        selected = [positive_id(n) for n in args.only]
+        if len(set(selected)) != len(selected) or not set(selected) <= set(numbers):
+            raise ValueError("Choose each open original question at most once.")
+        numbers = [n for n in numbers if n in selected]
+    if not numbers:
+        raise ValueError("No open questions to issue.")
+    _, _, source = inspect_packet(json.loads(members["handoff.json"]))
+    questions = [dict(alert_id=row["alert_id"], question=row["question"])
+                 for row in report["questions"] if row["number"] in numbers]
+    resolution = report["source"]["resolution_sha256"]
+    brief = dict(title="Open questions from the fictional review", prepared_by=args.by,
+                 purpose="Review remaining original questions from resolution " + resolution +
+                         " in this order: " + ", ".join(map(str, numbers)), questions=questions)
+    packet = build(source, brief)
+    write_new(args.output, packet_bytes(packet))
+    return dict(original_numbers=numbers, resolution_sha256=resolution, handoff_sha256=packet["sha256"])
 
 
 def archive_command(args):
@@ -194,6 +240,14 @@ def command_line():
     restore.add_argument("--expect-archive-sha256", metavar="DIGEST", help="Require a previously recorded archive file checksum")
     for command in (pack, restore, inspect):
         command.add_argument("--expect-resolution-sha256", metavar="DIGEST", help="Require a previously recorded canonical final checksum")
+    pair_files = commands.add_parser("compare-resolutions", help="Compare two fictional exchange ZIPs in file order")
+    pair_files.add_argument("left", metavar="LEFT.zip")
+    pair_files.add_argument("right", metavar="RIGHT.zip")
+    again = commands.add_parser("reissue-open", help="Start a fictional review of the original open questions")
+    again.add_argument("archive", metavar="EXCHANGE.zip")
+    again.add_argument("--by", required=True, help="Sender of the new handoff")
+    again.add_argument("--only", action="append", metavar="NUMBER", help="Open original question to include. Repeat as needed.")
+    again.add_argument("--output", "-o", required=True, type=Path, help="New handoff JSON file")
     return parser
 
 
@@ -359,6 +413,10 @@ def main(argv=None):
             return 0
         if args.command in ("pack-resolution", "restore-resolution", "inspect-resolution"):
             archive_command(args)
+            return 0
+        if args.command in ("compare-resolutions", "reissue-open"):
+            result = reissue_open(args) if args.command == "reissue-open" else compare_resolutions(args.left, args.right)
+            print(json.dumps(result, indent=2))
             return 0
         if args.command == "prepare":
             questions = [dict(alert_id=positive_id(ident), question=text) for ident, text in args.question]
