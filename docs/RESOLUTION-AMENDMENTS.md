@@ -115,3 +115,9 @@ Keep the original ZIP and detached history together for further corrections. The
 ## Triage a split
 
 Run `python3 incident_handoff.py compare-amendments base.zip left.json right.json --triage`. The report first lists questions where one reviewer would keep the review open and the other would complete it. The remaining groups cover a different judgment at the same state, a reason change alone and matching final actions after edits. Each changed question appears in just one group. A reverted edit can therefore have a history even when no decision remains to reconcile. Each side’s timeline follows the summary. The command leaves both histories intact.
+
+## Recover earlier work in the fictional example
+
+Run `python3 incident_handoff.py export-amended base.zip history-2.json --revision 1 --zip -o first.zip`. You can recover the first corrected exchange even if only the latest history remains. Revision zero selects the archived resolution. Omitting the number keeps the usual latest export. The entire history must verify, including later revisions. An optional `--expect-head-sha256` still refers to the latest head.
+
+Run `python3 incident_handoff.py check-amendments base.zip history-2.json --backlog` to follow the open questions through every revision. Add `--format json` for the same lists by original number. A question that closed and reopened is separate from work that stayed open throughout. A reason change alone does not interrupt a question’s open status. Both options use fictional watch exchanges only.

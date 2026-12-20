@@ -119,7 +119,7 @@ def _replace(base, current, author, actions):
     return build_resolution(base["reconciliation"], author, list(full.values())), changed
 
 
-def _replay(base, history, expected_head=None):
+def _replay(base, history, expected_head=None, *, snapshots=None):
     initial = base["final"]
     current = previous = initial
     head = initial["sha256"]
@@ -136,6 +136,8 @@ def _replay(base, history, expected_head=None):
             current, changes = _replace(base, previous, step["author"], step["actions"])
             if step["after_resolution_sha256"] != current["sha256"]:
                 raise ValueError("Revision after-snapshot does not match its evidence-bound changes.")
+            if snapshots is not None:
+                snapshots.append(current)
             head = step["sha256"]
             timeline.append({**{k:v for k,v in step.items() if k not in ("actions","base_archive_sha256")},
                              "changes": changes})
@@ -166,6 +168,40 @@ def append(base, history_or_None, expected_head, author, because, actions):
                         revisions=[*copy.deepcopy(prior),step], head_sha256=step["sha256"]))
     _validate(result)
     return result
+
+
+def snapshot_at(base, history, number, expected_head=None):
+    """Validate the entire correction chain before returning any historical snapshot."""
+    if base["reconciliation"]["watch"]["source"] != "synthetic":
+        raise ValueError("Choose a fictional watch exchange.")
+    snapshots = [base["final"]]
+    _replay(base, history, expected_head, snapshots=snapshots)
+    if type(number) is not int or not 0 <= number < len(snapshots):
+        raise ValueError(f"Choose a revision from 0 through {len(snapshots) - 1}.")
+    return snapshots[number]
+
+
+def backlog(report):
+    """Follow question state across a single verified amendment history."""
+    pending = set(report["base_queues"]["open"])
+    continuous = pending.copy()
+    steps = [dict(number=0, open=sorted(pending), completed=[], reopened=[])]
+    for revision in report["revisions"]:
+        before = pending.copy()
+        for change in revision["changes"]:
+            number = change["number"]
+            if change["new"].get("state", "open") == "complete":
+                pending.discard(number)
+            else:
+                pending.add(number)
+        continuous.intersection_update(pending)
+        steps.append(dict(number=revision["number"], open=sorted(pending),
+                          completed=sorted(before - pending), reopened=sorted(pending - before)))
+    if sorted(pending) != report["current_queues"]["open"]:
+        raise ValueError("Backlog disagrees with the final resolution.")
+    return dict(schema="vision/sample-amendment-backlog@1", source=report["source"], steps=steps,
+                continuously_open=sorted(continuous), reopened_now=sorted(pending - continuous),
+                scope="Original question numbers in revision order. Retained findings are outside the open queue.")
 
 
 def inspect(base, history, expected_head=None):

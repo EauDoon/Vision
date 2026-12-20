@@ -8,6 +8,17 @@ def _action(action):
 
 
 def render_text(report):
+    if report["schema"] == "vision/sample-amendment-backlog@1":
+        def show(values):
+            return ", ".join(f"Q{i}" for i in values) or "none"
+        lines = ["Fictional review backlog", report["scope"],
+                 "History head · " + report["source"]["head_sha256"]]
+        for step in report["steps"]:
+            lines.append(f'Revision {step["number"]} · Open {show(step["open"])} · '
+                         f'Completed {show(step["completed"])} · Reopened {show(step["reopened"])}')
+        lines.append("Continuously open · " + show(report["continuously_open"]))
+        lines.append("Currently reopened · " + show(report["reopened_now"]))
+        return "\n".join(lines) + "\n"
     source = report["source"]
     lines = [
         "Vision sender corrections",
