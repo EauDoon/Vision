@@ -295,6 +295,40 @@ class WatchHTTP(unittest.TestCase):
         self.assertEqual({r["id"] for r in evidence["alerts"]}, {a, b})
         self.assertEqual([r["triage_total"] for r in evidence["alerts"]], [2, 2])
 
+    def test_rule_map_includes_unmatched_and_overlapping_events_without_evaluation(self):
+        wid = self.watch()
+        for _ in range(2):
+            self.ok("advance", dict(watch_id=wid))
+        rules = [self.ok("rule", dict(watch_id=wid, name=side, direction=side, asset="native", min_raw="0"))
+                 for side in ("any", "in")]
+        path = f"rule-map/{wid}"
+        report = self.ok(path)
+        self.assertEqual([r["event_id"] for r in report["multiple"]], ["fixture:eth:1", "fixture:eth:5"])
+        self.assertEqual(report["multiple"][0]["rule_ids"], [r["id"] for r in rules])
+        self.assertEqual([r["event_id"] for r in report["single"]], ["fixture:eth:2"])
+        self.assertEqual([r["event_id"] for r in report["unmatched"]], [f"fixture:eth:{n}" for n in (3,4,6)])
+        self.assertEqual(self.ok(f"inbox/{wid}"), [])
+        self.ok("evaluate", dict(watch_id=wid))
+        self.ok("rule-state", dict(rule_id=rules[1]["id"], enabled=False))
+        self.assertEqual(self.ok(path)["multiple"], [])
+        self.assertEqual(len(self.ok(f"inbox/{wid}")), 5)
+
+    def test_pending_evaluations_count_distinct_observed_heights_and_enabled_rules(self):
+        source, wid = self.watch(), self.watch()
+        self.ok("advance", dict(watch_id=wid))
+        for side in ("in", "out"):
+            self.ok("rule", dict(watch_id=source, name=side, direction=side, asset="native", min_raw="0"))
+        self.ok("copy-rules", dict(watch_id=wid, source_id=source))
+        a, b = self.ok(f"rules/{wid}")
+        path = "pending-evaluations"
+        self.assertEqual(self.ok(path), [dict(watch_id=wid, pending_rules=2, pending_blocks=4)])
+        self.ok("evaluate-rule", dict(watch_id=wid, rule_id=a["id"]))
+        self.assertEqual(self.ok(path), [dict(watch_id=wid, pending_rules=1, pending_blocks=4)])
+        self.ok("rule-state", dict(rule_id=b["id"], enabled=False))
+        self.assertEqual(self.ok(path), [])
+        self.ok("rule-state", dict(rule_id=b["id"], enabled=True))
+        self.assertEqual(self.ok(path), [dict(watch_id=wid, pending_rules=1, pending_blocks=4)])
+
     def test_workload_and_rule_copy_keep_evidence_separate(self):
         source, dest = self.watch(), self.watch()
         receipt = dict(watch_id=source, name="Receipt", asset="native", direction="in", min_raw="1")

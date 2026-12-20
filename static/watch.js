@@ -180,7 +180,54 @@ async function compareDraft(rule) {
   return "Comparison only. No rule or alerts saved.";
 }
 
+async function drawPending() {
+  const rows = await api("pending-evaluations");
+  const panel = $("watch-pending");
+  panel.replaceChildren();
+  if (!rows.length) return;
+  const details = el("details");
+  details.append(el("summary", "Watches awaiting evaluation · " + rows.length));
+  const list = el("ul");
+  for (const row of rows) {
+    const item = el("li");
+    const link = el("a", "Watch #" + row.watch_id);
+    link.href = "?watch=" + row.watch_id;
+    item.append(link, " · Pending rules " + row.pending_rules + " · Distinct saved blocks " + row.pending_blocks);
+    list.append(item);
+  }
+  details.append(list);
+  panel.append(details);
+}
+
+listen("map-rules", "click", async () => {
+  const panel = $("rule-map");
+  panel.replaceChildren();
+  const report = await api("rule-map/" + watchId);
+  const names = new Map(report.rules.map(row => [row.id, row.name]));
+  const c = report.coverage;
+  panel.append(el("p", "Enabled rules on " + c.observed_blocks + " of " + c.requested_blocks +
+    " observed blocks. Matches include unevaluated transfers. The inbox stays unchanged."));
+  for (const [key, label] of [["unmatched", "No match"], ["multiple", "Multiple rules"], ["single", "One rule"]]) {
+    const rows = report[key];
+    const group = el("details");
+    group.append(el("summary", label + " · " + rows.length));
+    if (rows.length) {
+      const list = el("ul");
+      for (const row of rows) {
+        const rules = row.rule_ids.map(id => names.get(id));
+        list.append(el("li", "Block " + row.block_number + " · " + row.event_id + " · " + row.direction +
+          " · " + row.asset + " · " + row.raw_amount + " raw" + (rules.length ? " · " + rules.join(", ") : "")));
+      }
+      group.append(list);
+    }
+    panel.append(group);
+  }
+  return "Checked saved transfers against enabled rules.";
+});
+
 async function drawRules() {
+  $("rule-map").replaceChildren();
+  await drawPending();
   $("draft-result").replaceChildren();
   const report = await api("rule-coverage/" + watchId);
   const rows = report.rules;
@@ -390,6 +437,7 @@ async function load() {
   }));
   const pending = counts.filter(row => row.new_alerts || row.open_cases);
   $("workload").textContent = "Watches with new alerts or open cases (including archived) · " + pending.length;
+  if (!saved) $("watch-pending").replaceChildren();
   $("new-watch").open = !saved;
   $("selected").hidden = !saved;
   if (!saved) {
