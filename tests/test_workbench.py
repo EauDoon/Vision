@@ -46,6 +46,31 @@ class Workbench(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_ledger_address_pair_scopes_both_endpoints(self):
+        from store import VAULT
+        query = "?dataset=synthetic&q=eip155:1:" + DEMO_ADDRESS + "&peer=" + VAULT
+        for suffix, expected in [("", [6, 3, 2]), ("&direction=in", [3]), ("&direction=out", [6, 2])]:
+            code, page = self.req("/api/search" + query + suffix)
+            self.assertEqual(code, 200)
+            self.assertEqual([e["block_number"] - 1100000 for e in page["events"]], expected)
+            self.assertEqual(self.req("/api/search-export" + query + suffix)[1]["snapshot"], page)
+        for invalid in ("&peer=" + VAULT, "&direction=self", "&after=synthetic:fixture:eth:4"):
+            self.assertEqual(self.req("/api/search" + query + invalid)[0], 400)
+
+    def test_ledger_amount_range_preserves_decimal_edges_and_rejects_ambiguous_units(self):
+        from store import TOKEN
+        query = "?dataset=synthetic&asset="
+        for suffix, expected in [("native&min_raw=750000000000000001", [1]),
+                                 ("native&max_raw=749999999999999999", [5]),
+                                 (TOKEN + "&min_raw=7250000&max_raw=12000000", [6, 4])]:
+            code, page = self.req("/api/search" + query + suffix)
+            self.assertEqual(code, 200)
+            self.assertEqual([e["block_number"] - 1100000 for e in page["events"]], expected)
+            self.assertEqual(self.req("/api/search-export" + query + suffix)[1]["snapshot"], page)
+        for invalid in ("?min_raw=1", "?asset=UNIT", "?asset=native&max_raw=01",
+                        "?asset=native&min_raw=1&max_raw=0", "?asset=native&min_raw=" + str(2**256)):
+            self.assertEqual(self.req("/api/search-export" + invalid)[0], 400)
+
     def test_window_and_direction_apply_before_paging_and_export(self):
         params = "?dataset=synthetic&q=" + DEMO_ADDRESS + "&start=1100002&end=1100004"
         for suffix, expected in [("", [4, 3, 2]), ("&direction=in", [3]),
