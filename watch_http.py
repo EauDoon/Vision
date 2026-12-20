@@ -57,6 +57,8 @@ def handle(handler, path, query, write):
                 raise ValueError("Choose an existing positive record ID.")
             result = method(*args)
             return handler.json(201 if action in {"create", "rule", "open", "open-many", "note"} else 200, result)
+    elif action == "pending-evaluations" and not rest:
+        return handler.json(200, cases.pending_evaluations())
     elif action == "workload" and not rest:
         return handler.json(200, cases.workload())
     elif action == "list" and not rest:
@@ -64,7 +66,7 @@ def handle(handler, path, query, write):
     elif len(rest) == 1:
         number = identifier(rest[0])
         reads = {"overview": collection.overview, "rules": cases.rules,
-                 "case": cases.detail, "rule-coverage": cases.rule_coverage}
+                 "case": cases.detail, "rule-coverage": cases.rule_coverage, "rule-map": cases.rule_map}
         if action in reads:
             return handler.json(200, reads[action](number))
         if action == "export":
