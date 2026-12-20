@@ -9,7 +9,7 @@ from unittest.mock import patch
 from store import DEMO_ADDRESS, Store, digest, sample_events
 from watch_cases import Casework, verify
 from watch_collection import Collection, FIXTURE_START as START, FIXTURE_END as END, _fixture_hash
-from watch_compare import compare
+from watch_compare import compare, compare_impact
 
 
 def seal(packet):
@@ -54,6 +54,33 @@ class CaseComparison(unittest.TestCase):
         self.work.note(self.cid,"Review the second window.")
         self.work.set_case(self.cid,"closed")
         return self.work.export(self.cid)
+
+    def test_impact_tracks_net_changes_and_queue_turnover_in_both_orders(self):
+        from compare_cases import render_html, render_text
+        after = self.progressed()
+        report = compare_impact(self.first, after)
+        right = report["impact"]
+        self.assertEqual(right["flows"][0]["delta"], "125000000000000000")
+        self.assertEqual([(r["event_id"], r["change"]) for r in right["follow_up"]],
+                         [("fixture:eth:1", "left queue"), ("fixture:eth:5", "entered queue")])
+        reverse = compare_impact(after, self.first)["impact"]
+        self.assertEqual(reverse["flows"][0]["delta"], "-125000000000000000")
+        self.assertEqual(reverse["follow_up"][0]["change"], "entered queue")
+        self.assertIn("Linked net changes", render_text(report))
+        self.assertIn("Review queue changes", render_html(report))
+        self.assertIsNone(compare_impact(self.first, changed(after, lambda c: c.update(title="Other")))["impact"])
+
+    def test_impact_counts_one_receipt_and_keeps_new_reasons(self):
+        rule = self.work.create_rule(self.wid, "Again", "in", "native", "0")["id"]
+        self.work.evaluate(self.wid)
+        for alert in self.work.inbox(self.wid):
+            if alert["rule_id"] == rule:
+                self.work.attach(self.cid, alert["id"])
+            self.work.triage(alert["id"], "reviewed" if alert["rule_id"] == rule else "dismissed")
+        impact = compare_impact(self.first, self.work.export(self.cid))["impact"]
+        self.assertEqual(impact["flows"][0]["delta"], "0")
+        self.assertEqual(impact["follow_up"][0]["change"], "reason changed")
+        self.assertEqual(impact["follow_up"][0]["after"], ["mixed decisions"])
 
     def test_progressed_and_reversed_real_snapshots(self):
         after = self.progressed()

@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Compare the net change in linked transfers and the review queue across two versions of an investigation.
+
 Reconcile counterparties across linked case exports and find reopened or reversed review decisions.
 
 Compare flows for one counterparty across two windows and see exact per-block changes across unequal spans.
