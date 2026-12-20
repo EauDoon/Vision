@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Explain net changes by counterparty and find the busiest consecutive blocks in each fictional address window.
+
 Recover an earlier fictional sender snapshot from the latest history and follow open questions across all corrections.
 
 Compare standalone fictional resolution ZIPs and reissue the original open questions from an archive alone.
