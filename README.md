@@ -72,6 +72,18 @@ For the earlier [transfer review](http://127.0.0.1:8765/#transfer-review), run `
 
 A fictional $5,000 sale uses $2,750 of FIFO cost basis, leaving $2,250 of gain. That is not a tax bill. Read the [illustrated report](https://github.com/EauDoon/Vision/raw/refs/heads/main/static/vision-field-note.html) offline, or extract the [source ZIP](https://github.com/EauDoon/Vision/archive/refs/heads/main.zip) and open `static/report.html` with its sibling files. [Worked example](docs/FIELD-NOTE.md).
 
+### Review the fictional example offline
+
+Run `python3 reconcile.py --lots` for a CSV showing each starting purchase or reward, how much of its basis the sale used and how much remains. The opening purchase is exhausted. Half of the second purchase remains alongside the untouched reward.
+
+Compare several hypothetical declarations in one run. Supply a name, realized gains and income in that order, all amounts in USD.
+
+```sh
+python3 reconcile.py --scenario original 2000 100 --scenario matched 2250 180 --scenario offset 2251 179
+```
+
+The JSON shows reconstructed minus declared values for each field independently. Equal and opposite differences still need review. Choose up to 32 distinct names. Invalid entries stop the whole comparison. Both commands use only the fictional sample, leave saved reviews alone and calculate no tax liability.
+
 ## Crawl actual blocks
 
 Optional. Set `VISION_RPC_URL` **in the server environment** to a trusted Ethereum mainnet HTTPS endpoint with finalized blocks, transactions, receipts and logs, then restart. The provider sees address filters. Check its quotas and keep credentials out of source and logs. For other trusted hosts, set `VISION_RPC_ALLOWED_HOSTS` to their exact comma-separated hostnames.

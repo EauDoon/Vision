@@ -84,3 +84,28 @@ class ReconciliationTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class DemoReportTests(unittest.TestCase):
+    def test_lot_rows_include_exhausted_and_untouched_sources(self):
+        from reconcile import demo_lots
+        rows = demo_lots()
+        self.assertEqual([r["acquisition_id"] for r in rows], ["opening-1", "buy-2", "reward-4"])
+        self.assertEqual([r["used_basis"] for r in rows], ["2000", "750", "0"])
+        self.assertEqual([r["remaining_basis"] for r in rows], ["0", "750", "180"])
+        self.assertEqual([r["remaining_quantity"] for r in rows], ["0", "0.5", "0.1"])
+        self.assertTrue(all(row["source_ref"].endswith(row["acquisition_id"]) for row in rows))
+
+    def test_scenario_fields_stay_independent(self):
+        from reconcile import demo_scenarios
+        rows = demo_scenarios([("Gain", "2250", "181"), ("Income", "2249", "180"),
+                               ("Offset", "2251", "179")])["scenarios"]
+        self.assertEqual([r["matches"] for r in rows], [
+            {"realized_gains": True, "income": False}, {"realized_gains": False, "income": True},
+            {"realized_gains": False, "income": False}])
+        self.assertEqual(rows[2]["differences"], {"realized_gains": "-1", "income": "1"})
+        for bad in [("A", "0", "0"), ("B", "0", "-1"), ("B", "1e2", "0")]:
+            with self.assertRaises(ValueError):
+                demo_scenarios([("a", "1", "0"), bad])
+        with self.assertRaises(ValueError):
+            demo_scenarios([(str(i), "0", "0") for i in range(33)])
