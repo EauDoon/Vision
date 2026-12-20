@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Read a verified resolution ZIP directly and group open questions by event with the reason each remains open.
+
 Reuse saved windows of different sizes in one backfill and choose to process the most recent window first.
 
 Model a price correction in the fictional FIFO example or reconcile a shorter period with its opening and closing lots.

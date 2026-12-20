@@ -91,6 +91,29 @@ class ResolutionArchiveCLI(unittest.TestCase):
         self.assertFalse(dest.exists())
         self.assertEqual(set(self.receiver.iterdir()),before)
 
+    def test_inspect_needs_only_the_zip_and_checks_both_pins(self):
+        archive = self.transfer()
+        args = ("inspect-resolution", "only-file.zip", "--format", "json")
+        report = workflow.ok(self.receiver, *args, "--expect-archive-sha256", sha256(archive),
+                             "--expect-resolution-sha256", self.final_digest)
+        self.assertEqual(json.loads(report), self.legacy_report)
+        for option in ("--expect-archive-sha256", "--expect-resolution-sha256"):
+            result = workflow.run(self.receiver, *args, option, "0"*64, "-o", "no.json")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+        self.assertEqual(list(self.receiver.iterdir()), [self.receiver/"only-file.zip"])
+
+    def test_open_worklist_preserves_distinct_questions_about_one_event(self):
+        self.transfer()
+        args = ("inspect-resolution", "only-file.zip", "--worklist")
+        result = json.loads(workflow.ok(self.receiver, *args, "--format", "json"))
+        self.assertEqual(result, json.loads(workflow.ok(self.sender, "check-resolution", *NAMES,
+                                                        "--worklist", "--format", "json")))
+        self.assertEqual((result["event_count"], result["open_count"]), (1, 3))
+        self.assertEqual([(x["number"], x["reason_code"]) for x in result["events"][0]["items"]],
+                         [(2, "accepted_open"), (3, "prior_unresolved"), (4, "returned_unresolved")])
+        self.assertIn("Unresolved before follow-up", workflow.ok(self.receiver, *args))
+
     def test_one_file_full_recovery_with_stdlib_manifest_oracle_and_deterministic_repack(self):
         archive=self.transfer()
         self.assertEqual([p.name for p in self.receiver.iterdir()],["only-file.zip"])
