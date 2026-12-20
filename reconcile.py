@@ -236,6 +236,71 @@ def demo_scenarios(options):
                 reconstructed=result["totals"], scenarios=rows, limitations=result["limitations"])
 
 
+def _inventory(lots):
+    """Totals in the single asset used by the fictional ledger."""
+    with localcontext() as context:
+        context.prec = 110
+        quantity = basis = Decimal(0)
+        for lot in lots:
+            amount = Decimal(lot["remaining_quantity"])
+            quantity += amount
+            basis += amount * Decimal(lot["unit_basis"])
+    return dict(quantity=_string(quantity), basis=_string(basis), lots=lots)
+
+
+def _illustration(case):
+    result = reconcile(case)
+    if result["status"] != "illustrative":
+        raise ValueError(", ".join(result["issues"]))
+    return result
+
+
+def demo_prices(overrides):
+    """Keep the observed and hypothetical price sources distinct."""
+    case = demo_case()
+    original = _illustration(case)
+    events = {event["id"]: event for event in case["events"]}
+    if not overrides:
+        raise ValueError("Supply at least one price.")
+    changes = {}
+    for ident, price in overrides:
+        if ident not in events or ident in changes:
+            raise ValueError("Choose each sample event ID only once.")
+        if _number(price, "unit price") < 0:
+            raise ValueError("A unit price cannot be negative.")
+        event = events[ident]
+        changes[ident] = dict(event_id=ident, original_price=event["unit_price"],
+                              original_price_source=event["price_source"], hypothetical_price=price)
+        event.update(unit_price=price, price_source="hypothetical://price/" + ident)
+    revised = _illustration(case)
+
+    def summary(report):
+        return dict(totals=report["totals"], inventory=_inventory(report["lots"]),
+                    disposals=report["disposals"], income_events=report["income_events"])
+
+    return dict(dataset="synthetic", case_id=case["case_id"], currency=case["currency"],
+                hypothetical=True, changes=list(changes.values()), original=summary(original),
+                revised=summary(revised), limitations=revised["limitations"])
+
+
+def demo_period(start, end):
+    """Replay earlier disposals to carry the correct FIFO lots into an inclusive window."""
+    case = demo_case()
+    first, last = _day(start, "start"), _day(end, "end")
+    if not case["period"]["start"] <= start <= end <= case["period"]["end"]:
+        raise ValueError("Choose ordered dates within the sample year.")
+    events = [(event, _instant(event["timestamp"], "event date").date())
+              for event in case["events"]]
+    period = dict(start=start, end=end)
+    scoped = dict(case, period=period)
+    opening = _illustration(dict(scoped, events=[e for e, day in events if day < first]))
+    closing = _illustration(dict(scoped, events=[e for e, day in events if day <= last]))
+    return dict(dataset="synthetic", case_id=case["case_id"], currency=case["currency"],
+                period=period, opening=_inventory(opening["lots"]), closing=_inventory(closing["lots"]),
+                totals=closing["totals"], disposals=closing["disposals"],
+                income_events=closing["income_events"], limitations=closing["limitations"])
+
+
 def main(argv=None):
     import argparse
     import csv
@@ -246,6 +311,10 @@ def main(argv=None):
     mode.add_argument("--lots", action="store_true", help="Write a CSV of used and remaining basis by lot.")
     mode.add_argument("--scenario", action="append", nargs=3, metavar=("NAME", "GAINS", "INCOME"),
                       help="Compare declared decimal amounts in USD. Repeat for up to 32 alternatives.")
+    mode.add_argument("--price", action="append", nargs=2, metavar=("EVENT", "USD"),
+                      help="Model a hypothetical unit price for a sample event. Repeat for different IDs.")
+    mode.add_argument("--period", nargs=2, metavar=("START", "END"),
+                      help="Show opening and closing lots and activity for inclusive UTC dates in 2026.")
     args = parser.parse_args(argv)
     try:
         if args.lots:
@@ -253,6 +322,10 @@ def main(argv=None):
             writer = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]), lineterminator="\n")
             writer.writeheader()
             writer.writerows(rows)
+        elif args.price:
+            print(json.dumps(demo_prices(args.price), indent=2))
+        elif args.period:
+            print(json.dumps(demo_period(*args.period), indent=2))
         else:
             print(json.dumps(demo_scenarios(args.scenario), indent=2))
     except ValueError as exc:
