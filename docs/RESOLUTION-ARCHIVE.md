@@ -67,3 +67,9 @@ A sender packed six genuine fixture files totaling 18,552 bytes. A recipient beg
 The original case was open. Q1 carried a previously retained finding, Q2 had an accepted field comparison and remained open, Q3 remained open, and the sender had explicitly kept Q4 open. Restoring the archive preserved those decisions. A separate test packed an indented CRLF return, recovered the exact bytes, and reproduced that archive too.
 
 To revise a sender judgment after archiving, [record and verify an amendment](RESOLUTION-AMENDMENTS.md).
+
+## Continue a fictional review from ZIP files alone
+
+With two fictional exchanges, run `python3 incident_handoff.py compare-resolutions first.zip second.zip`. JSON lists closures, reopenings, questions still open, prior retained findings and changed dispositions, including edits to reasons. The command requires the same upstream handoff, returns and decision. File order sets the direction. You do not need detached history and the comparison cannot establish chronology.
+
+Run `python3 incident_handoff.py reissue-open second.zip --by Desk -o next.json` to ask the original open questions again. The new handoff includes earlier unresolved questions. To select a subset, repeat `--only NUMBER` using original numbers. The printed list maps the new questions in order to their original numbers. The handoff keeps the full embedded fictional case, including unrelated notes. Use `inspect`, `respond` and `check-response` on the new handoff. The command sends nothing and leaves both original archives intact.
