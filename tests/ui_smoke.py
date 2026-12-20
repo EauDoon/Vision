@@ -116,6 +116,22 @@ def exercise_index_states(page, expect, base):
     page.locator("#ledger-reset").click()
     expect(page.locator("#event-rows tr")).to_have_count(6)
 
+    page.locator("#ledger-peer").fill("0x" + "33" * 20)
+    expect(export).to_be_disabled()
+    page.get_by_role("button", name="Apply filters", exact=True).click()
+    expect(page.locator("#event-rows tr")).to_have_count(3)
+    page.locator("#ledger-asset").fill("0x" + "44" * 20)
+    page.locator("#ledger-min_raw").fill("7250000")
+    page.locator("#ledger-max_raw").fill("12000000")
+    page.get_by_role("button", name="Apply filters", exact=True).click()
+    expect(page.locator("#event-rows tr")).to_have_count(1)
+    with page.expect_download() as scoped_export:
+        export.click()
+    view = json.loads(Path(scoped_export.value.path()).read_text())["snapshot"]
+    assert view["events"][0]["block_number"] == 1100006 and view["min_raw"] == "7250000"
+    page.locator("#ledger-reset").click()
+    expect(page.locator("#event-rows tr")).to_have_count(6)
+
     # A provider-availability fixture enables the normal import button. The
     # actual loopback server still has RPC off and returns its real 503 response.
     status = page.request.get(base + "/api/status").json()
