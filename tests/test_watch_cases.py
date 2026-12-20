@@ -308,6 +308,38 @@ class WatchCaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"1,024"):
             self.work.export(cid)
 
+    def test_counterparties_keep_overlapping_alert_links_and_split_assets(self):
+        from watch_cases import _case_report
+        self.rule()
+        self.rule(name="Native again")
+        self.rule(name="Token", asset=TOKEN)
+        self.observe()
+        ids = [a["id"] for a in self.work.inbox(self.watch)]
+        cid = self.work.open_many(self.watch, ids, "Amounts")["id"]
+        packet = self.work.export(cid)
+        report = _case_report([packet], "counterparties")
+        self.assertEqual((report["event_count"], report["alert_count"]), (6, 9))
+        rows = {(g["peer"], g["asset"]): g for g in report["counterparties"]}
+        self.assertEqual(rows[VAULT, TOKEN]["net_raw"], "40750000")
+        self.assertEqual(rows[VAULT, "native"]["net_raw"], "-750000000000000000")
+        self.assertEqual(len(rows[VAULT, "native"]["events"][0]["links"]), 2)
+        with self.assertRaises(ValueError):
+            _case_report([packet, packet], "counterparties")
+
+    def test_rework_keeps_reversals_after_a_review_settles(self):
+        from watch_cases import _case_report
+        self.rule()
+        self.collection.run(self.watch)
+        aid = self.work.inbox(self.watch)[0]["id"]
+        cid = self.work.open_case(aid, "Checks")["id"]
+        self.work.triage(aid, "reviewed")
+        self.assertEqual(_case_report([self.work.export(cid)], "rework")["changes"], [])
+        for state in ("new", "dismissed", "reviewed"):
+            self.work.triage(aid, state)
+        report = _case_report([self.work.export(cid)], "rework")
+        self.assertEqual([r["kind"] for r in report["changes"]], ["reopened", "reversed"])
+        self.assertTrue(all(r["current"] == "reviewed" for r in report["changes"]))
+
     def test_combined_reports_reconcile_flows_and_attribute_decisions(self):
         self.rule()
         self.rule(name="Second view")
