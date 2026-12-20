@@ -110,7 +110,7 @@ function renderEvents(data, query) {
   $('ledger-table').hidden = !count;
   if (!count) {
     $('no-events').hidden = false;
-    $('no-events').textContent = data.start != null || data.end != null || data.direction
+    $('no-events').textContent = data.start != null || data.end != null || data.direction || data.peer || data.asset
       ? 'No indexed transfers match these filters. Clear filters to search the wider index.'
       : query
       ? ((data.labels || []).length ? 'A label matches this search, but no transfers match in the local index.' : 'No matching transfers in the local index.') +
@@ -124,7 +124,7 @@ function renderEvents(data, query) {
   updateExportAvailability();
 }
 
-const ledgerFilters = ['start', 'end', 'direction'];
+const ledgerFilters = ['start', 'end', 'direction', 'peer', 'asset', 'min_raw', 'max_raw'];
 function resetLedgerFilters() {
   $('ledger-source').value = '';
   for (const key of ledgerFilters) $('ledger-' + key).value = '';

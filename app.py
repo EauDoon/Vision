@@ -211,8 +211,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200,dict(name="Vision",version=VERSION,counts=db.status(),
                 rpc_configured=bool(self.server.rpc_url),demo_address=DEMO_ADDRESS,boundary=BOUNDARY))
         if not write and path in ("/api/search","/api/search-export"):
-            qs = parse_qs(url.query, keep_blank_values=True, strict_parsing=True, max_num_fields=6)
-            if set(qs) - {"q", "dataset", "after", "start", "end", "direction"} or any(len(values) != 1 for values in qs.values()):
+            qs = parse_qs(url.query, keep_blank_values=True, strict_parsing=True, max_num_fields=10)
+            allowed = {"q", "dataset", "after", "start", "end", "direction", "peer", "asset", "min_raw", "max_raw"}
+            if set(qs) - allowed or any(len(values) != 1 for values in qs.values()):
                 raise Problem(400, "Use each search parameter once.")
             filters = {key: values[0] for key, values in qs.items()}
             filters.setdefault("q", "")
