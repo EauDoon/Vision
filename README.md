@@ -44,7 +44,7 @@ python3 dossier.py --db data/vision.sqlite3 --address 0x111111111111111111111111
 
 Both intervals are inclusive. Read the later net minus earlier net for each asset in raw units. The peer list shows addresses observed in only one interval and those whose net flow changes sign for that asset. A missing peer has a null amount. Self transfers and missing recipients are outside the peer list. Add `--asset native:ETH` or a contract address to narrow both intervals.
 
-The command opens the selected index read-only. Choose `--dataset live` for locally saved observations. If either range has unscanned heights, the report lists the gaps, withholds both comparisons and exits 1. No provider is contacted. Window lengths need not match, so compare amounts with the chosen spans in mind.
+The command opens the selected index read-only. Choose `--dataset live` for locally saved observations. If either range has unscanned heights, the report lists the gaps, withholds both comparisons and exits 1. No provider is contacted. Add `--peer 0x2222222222222222222222222222222222222222` to compare the sample Treasury alone. Address coverage still applies to the original address. Add `--per-block` to compare windows of different lengths. Each asset keeps its totals and gains an exact net rate for each interval and the later rate minus the earlier rate. Rates divide by every block in the inclusive interval, including blocks without matches. A value like `1750000000000000000/3` is an exact fraction of raw units per block.
 
 ## Compare Balancer Vault replays
 

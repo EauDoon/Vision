@@ -199,6 +199,31 @@ class Dossier(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare_windows(db, A, "synthetic", left, left)
 
+    def test_compare_peer_filter_keeps_address_coverage(self):
+        with self.store.db() as db:
+            windows = ((1100001, 1100003), (1100004, 1100006))
+            row = compare_windows(db, A, "synthetic", *windows, "native:ETH", peer=TREASURY)
+            self.assertEqual(row["asset_changes"][0]["delta"], "-2375000000000000000")
+            self.assertEqual(row["before"]["events"], 1)
+            self.assertEqual(row["peer"], TREASURY)
+            with self.assertRaises(ValueError):
+                compare_windows(db, A, "synthetic", *windows, peer=A)
+            gap = compare_windows(db, A, "live", *windows, peer=TREASURY, per_block=True)
+            self.assertIsNone(gap["asset_changes"])
+            self.assertEqual(gap["before"]["gaps"], [list(windows[0])])
+
+    def test_per_block_rates_use_exact_inclusive_lengths(self):
+        with self.store.db() as db:
+            result = compare_windows(db, A, "synthetic", (1099985,1100004), (1100005,1100005),
+                                     "native:ETH", per_block=True)
+            self.assertEqual(result["before"]["blocks"], 20)
+            change = result["asset_changes"][0]
+            self.assertEqual(change["delta_per_block"], "37500000000000000")
+            self.assertLess(int(change["delta"]), 0)
+            thirds = compare_windows(db, A, "synthetic", (1100001,1100003), (1100007,1100007),
+                                     "native:ETH", per_block=True)
+            self.assertEqual(thirds["asset_changes"][0]["delta_per_block"], "-1750000000000000000/3")
+
     def test_compare_observed_peer_changes_per_asset(self):
         from store import VAULT
         with self.store.db() as db:
