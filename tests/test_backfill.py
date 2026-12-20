@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from backfill import _checkpoint, run_backfill, main
+from backfill import _checkpoint, compare_windows, run_backfill, main
 from chain import ChainError
 from store import Store, sample_events
 
@@ -35,6 +35,31 @@ class BackfillTests(unittest.TestCase):
         args=dict(start=10,end=27,rpc_url=URL,crawler=self.crawler,sleep=lambda _:None)
         args.update(kwargs)
         return run_backfill(self.store,A,**args)
+    def test_compare_coverage_uses_distinct_valid_spans_and_clips_overlap(self):
+        for bounds in [(8, 11), (11, 13), (11, 13), (15, 17), (19, 20)]:
+            self.run_fill(start=bounds[0], end=bounds[1])
+        run_backfill(self.store, B, start=14, end=14, rpc_url=URL, crawler=self.crawler)
+        with self.store.db() as db:
+            db.execute("UPDATE scans SET record='{}' WHERE from_block=15")
+        previous = self.store.path.read_bytes()
+        report = compare_windows(self.store.path, A, start=10, end=19)
+        self.assertEqual(report['coverage'], dict(covered_blocks=5, covered=[[10, 13], [19, 19]],
+                                                  overlap=[[11, 11]], gaps=[[14, 18]]))
+        self.assertEqual(self.store.path.read_bytes(), previous)
+
+    def test_compare_picks_distinct_window_sizes_and_preserves_exact_resume(self):
+        self.run_fill(start=10, end=18, window=3)
+        report = compare_windows(self.store.path, A, start=10, end=25)
+        self.assertEqual(report['fewest_blocks'], 3)
+        self.assertEqual(report['fewest_windows'], 8)
+        self.assertEqual(report['options'][2], dict(window=3, pending_windows=3, pending_blocks=7))
+        self.assertEqual(report['options'][7], dict(window=8, pending_windows=2, pending_blocks=16))
+        fresh = self.store.path.with_name('fresh.db')
+        empty = compare_windows(fresh, A, start=0, end=0)
+        self.assertEqual(empty['coverage']['gaps'], [[0, 0]])
+        self.assertEqual(empty['fewest_windows'], 8)
+        self.assertFalse(fresh.exists())
+
     def test_windows_inclusive(self):
         r=self.run_fill()
         self.assertEqual(r['status'],'complete')
