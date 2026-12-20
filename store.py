@@ -181,12 +181,13 @@ class Store:
                     for key,table in (("events","events"),("labels","labels"),("crawls","scans"))}
 
     def search(self, q, *, dataset=None, after=None, start=None, end=None, direction=None,
-               peer=None, asset=None, min_raw=None, max_raw=None):
+               peer=None, asset=None, min_raw=None, max_raw=None,
+               since=None, until=None, order=None):
         with self.db() as db:
             db.execute("BEGIN")
-            return self._search(db, q, dataset, after, start, end, direction, peer, asset, min_raw, max_raw)
+            return self._search(db, q, dataset, after, start, end, direction, peer, asset, min_raw, max_raw, since, until, order)
 
-    def _search(self, db, q, dataset, after, start, end, direction, peer, asset, min_raw, max_raw):
+    def _search(self, db, q, dataset, after, start, end, direction, peer, asset, min_raw, max_raw, since, until, order):
         if dataset not in (None, "synthetic", "live"):
             raise ValueError("Choose a fictional or live dataset.")
         if not isinstance(q, str) or len(q)>180:
@@ -225,6 +226,24 @@ class Store:
             args.append(int(value))
         if bounds.get("start", 0) > bounds.get("end", 2**53-1):
             raise ValueError("The first block cannot follow the last.")
+        for key, stamp, operator in (("since", since, ">="), ("until", until, "<")):
+            if stamp is None:
+                continue
+            if not isinstance(stamp, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", stamp):
+                raise ValueError("Use a UTC timestamp such as 2025-03-12T09:30:00Z.")
+            try:
+                datetime.fromisoformat(stamp[:-1])
+            except ValueError:
+                raise ValueError("Choose a valid UTC date and time.") from None
+            bounds[key] = stamp
+            where += " AND timestamp " + operator + " ?"
+            args.append(stamp)
+        if since and until and since >= until:
+            raise ValueError("The UTC start must be earlier than the exclusive end.")
+        if order is not None:
+            if order != "largest" or asset is None:
+                raise ValueError("Largest-first ordering requires a single asset.")
+            bounds["order"] = order
         if direction is not None:
             if not ADDRESS.fullmatch(q) or direction not in ("in", "out", "self"):
                 raise ValueError("Choose in, out or self with an exact account address.")
@@ -268,15 +287,24 @@ class Store:
             raise ValueError("The minimum amount cannot exceed the maximum.")
         if after is not None:
             source, _, event_id = after.partition(":")
-            anchor = db.execute("SELECT timestamp FROM events" + where + " AND dataset=? AND id=?",
+            anchor = db.execute("SELECT timestamp,raw_amount FROM events" + where + " AND dataset=? AND id=?",
                                 (*args, source, event_id)).fetchone()
             if not event_id or anchor is None:
                 raise ValueError("Choose a page boundary from this search.")
-            # A newly indexed, more recent event must not shift the next page.
-            where += " AND (timestamp < ? OR (timestamp = ? AND (dataset, id) > (?, ?)))"
+            # Continue in the chosen order, using the same timestamp and ID tie-breaks.
+            tail = "(timestamp < ? OR (timestamp = ? AND (dataset, id) > (?, ?)))"
+            if order == "largest":
+                amount = anchor["raw_amount"]
+                key = "(length(raw_amount),raw_amount)"
+                tail = f"({key} < (?,?) OR ({key} = (?,?) AND {tail}))"
+                args.extend([len(amount), amount, len(amount), amount])
+            where += " AND " + tail
             args.extend([anchor["timestamp"], anchor["timestamp"], source, event_id])
+        sort = "timestamp DESC, dataset, id"
+        if order == "largest":
+            sort = "length(raw_amount) DESC, raw_amount DESC, " + sort
         rows = [dict(r) for r in db.execute(
-            "SELECT * FROM events"+where+" ORDER BY timestamp DESC, dataset, id LIMIT 101",args)]
+            "SELECT * FROM events"+where+" ORDER BY " + sort + " LIMIT 101", args)]
         identifiers = []
         if ADDRESS.fullmatch(q):
             identifiers.append(dict(type="EVM account (not an identity)",value="eip155:1:"+q))
@@ -335,10 +363,11 @@ class Store:
             return [json.loads(r[0]) for r in db.execute("SELECT record FROM scans ORDER BY id DESC LIMIT ?",(limit,))]
 
     def search_export(self, q, *, dataset=None, after=None, start=None, end=None, direction=None,
-                      peer=None, asset=None, min_raw=None, max_raw=None):
+                      peer=None, asset=None, min_raw=None, max_raw=None,
+                      since=None, until=None, order=None):
         with self.db() as db:
             db.execute("BEGIN")
-            page = self._search(db, q, dataset, after, start, end, direction, peer, asset, min_raw, max_raw)
+            page = self._search(db, q, dataset, after, start, end, direction, peer, asset, min_raw, max_raw, since, until, order)
             relevant = {}
             witnesses = {}
             def add(row):
