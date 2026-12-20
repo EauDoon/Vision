@@ -58,7 +58,10 @@ def archive_command(args):
         data = resolution_archive.read_archive(args.archive)
         checksum = hashlib.sha256(data).hexdigest()
         require_digest(args.expect_archive_sha256, checksum, "archive file")
-        members, manifest = resolution_archive.unpack(data, args.expect_resolution_sha256)
+        members, manifest, reconciled, final = resolution_archive.unpack_verified(data, args.expect_resolution_sha256)
+        if args.command == "inspect-resolution":
+            resolution_output(args, reconciled, final)
+            return
         restore_inputs(args.output, members)
         print("Restored six verified inputs for resolution", manifest["resolution_sha256"])
     print("Archive SHA-256", checksum)
@@ -164,7 +167,12 @@ def command_line():
     final_check.add_argument("--expect-resolution-sha256", metavar="DIGEST", help="Require the recorded final checksum")
     for command in (decide, issue, resolve, amend, amend_export, receive):
         command.add_argument("--output", "-o", type=Path, required=True, help="New destination for the generated file")
-    for command in (decision_check, reconcile, final_check, amend_check, compare):
+    inspect = commands.add_parser("inspect-resolution", help="Read a verified exchange without restoring its inputs")
+    inspect.add_argument("archive", metavar="EXCHANGE.zip")
+    inspect.add_argument("--expect-archive-sha256", metavar="DIGEST", help="Require an exact ZIP file checksum")
+    for command in (inspect, final_check):
+        command.add_argument("--worklist", action="store_true", help="Group open questions by evidence event and explain why they remain open")
+    for command in (decision_check, reconcile, final_check, amend_check, compare, inspect):
         command.add_argument("--format", choices=("text", "json"), default="text")
         command.add_argument("--output", "-o", type=Path, help="Write to a new report file instead of stdout")
     for report in (intake, check, pair):
@@ -182,7 +190,7 @@ def command_line():
     restore.add_argument("archive", metavar="EXCHANGE.zip")
     restore.add_argument("--output", "-o", type=Path, required=True, help="New directory for the verified inputs folder")
     restore.add_argument("--expect-archive-sha256", metavar="DIGEST", help="Require a previously recorded archive file checksum")
-    for command in (pack, restore):
+    for command in (pack, restore, inspect):
         command.add_argument("--expect-resolution-sha256", metavar="DIGEST", help="Require a previously recorded canonical final checksum")
     return parser
 
@@ -286,6 +294,13 @@ def amendment_command(args):
         write_report(args, report, amendment_report)
 
 
+def resolution_output(args, reconciled, final):
+    report = followup_resolution.verify_resolution(reconciled, final)
+    if args.worklist:
+        report = resolution_report.worklist(report)
+    write_report(args, report, resolution_report)
+
+
 def followup_command(args, checked, left, right, decision):
     returned = paired_input(args.returned, args.expect_return_sha256, "follow-up return")
     issued = read_checked(args.issued) if args.issued is not None else None
@@ -300,7 +315,7 @@ def followup_command(args, checked, left, right, decision):
     else:
         final = followup_resolution.read_resolution(args.resolution)
         require_digest(args.expect_resolution_sha256, final["sha256"], "sender resolution")
-        write_report(args, followup_resolution.verify_resolution(model, final), resolution_report)
+        resolution_output(args, model, final)
 
 
 def paired_command(args, checked):
@@ -333,7 +348,7 @@ def main(argv=None):
         if args.command in ("amend-resolution", "check-amendments", "export-amended", "receive-amendments", "compare-amendments"):
             amendment_command(args)
             return 0
-        if args.command in ("pack-resolution", "restore-resolution"):
+        if args.command in ("pack-resolution", "restore-resolution", "inspect-resolution"):
             archive_command(args)
             return 0
         if args.command == "prepare":
