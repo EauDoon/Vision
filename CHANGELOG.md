@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Recover an earlier fictional sender snapshot from the latest history and follow open questions across all corrections.
+
 Compare standalone fictional resolution ZIPs and reissue the original open questions from an archive alone.
 
 Find observed fictional transfers absent from case exports and calculate the minimum opening quantity for each asset in order.
