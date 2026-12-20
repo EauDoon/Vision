@@ -24,6 +24,7 @@
       <div class="section-head"><h2 id="list-title">Watchlist</h2><button id="refresh" type="button">Refresh workspace</button></div>
       <label for="watches">Saved watch</label><select id="watches"><option value="">Choose a watch</option></select>
       <p id="workload" aria-live="polite"></p>
+      <div id="watch-pending" aria-live="polite"></div>
       <details id="new-watch"><summary>Create a watch</summary>
         <form id="watch-form" class="fields">
           <label>Watch name<input id="watch-name" required maxlength="80" placeholder="e.g. Treasury receipts"></label>
@@ -67,6 +68,8 @@
           <button id="preview-rule" type="button">Preview on saved blocks</button>
         </form>
         <div id="draft-result" role="status" class="mono"></div>
+        <button id="map-rules" type="button">Find gaps and overlaps</button>
+        <div id="rule-map" aria-live="polite"></div>
         <ul id="rules" class="records"></ul><button id="evaluate" type="button">Evaluate saved observations</button>
       </section>
       <section class="panel"><h2>Alert inbox</h2>

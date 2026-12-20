@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Find saved transfers missed by all enabled rules or matched by several, and locate watches with unevaluated blocks before alerts appear.
+
 Export a complete corrected resolution archive and separate state disagreements from judgment and reason changes on amendment branches.
 
 Read a verified resolution ZIP directly and group open questions by event with the reason each remains open.
