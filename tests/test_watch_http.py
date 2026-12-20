@@ -188,6 +188,33 @@ class WatchHTTP(unittest.TestCase):
                     f"inbox/{wid}?rule=0", f"inbox/{wid}?q=archive", f"cases/{wid}?rule=1"):
             self.assertEqual(self.call(bad)[0], 400)
 
+    def test_pending_blocks_exclude_unobserved_and_include_empty_blocks(self):
+        wid = self.watch()
+        self.ok("advance", dict(watch_id=wid))
+        rule = self.ok("rule", dict(watch_id=wid, name="Incoming", asset="native", direction="in", min_raw="1"))
+        report = f"rule-coverage/{wid}"
+        self.assertEqual(self.ok(report)["rules"][0]["pending_ranges"], [[1100000, 1100003]])
+        self.ok("advance", dict(watch_id=wid))
+        self.assertEqual(self.ok(report)["rules"][0]["pending_blocks"], 0)
+        self.ok("evaluate-rule", dict(watch_id=wid, rule_id=rule["id"]))
+        self.assertEqual(self.ok(report)["rules"][0]["pending_ranges"], [])
+
+    def test_explanations_distinguish_ineligible_and_pending_from_hit(self):
+        wid = self.watch()
+        self.ok("advance", dict(watch_id=wid))
+        for name, side, minimum in [("In", "in", "1"), ("Larger", "out", "2500000000000000001")]:
+            self.ok("rule", dict(watch_id=wid, name=name, asset="native", direction=side, min_raw=minimum))
+        path = f"explain/{wid}?event=fixture:eth:1"
+        rules = self.ok(path)["rules"]
+        self.assertFalse(rules[0]["evaluated"])
+        self.assertEqual(rules[0]["reasons"], [])
+        self.assertEqual(rules[1]["reasons"], ["direction", "below minimum"])
+        self.assertEqual(self.ok(f"inbox/{wid}"), [])
+        self.ok("evaluate", dict(watch_id=wid))
+        self.assertEqual(self.ok(path)["rules"][0]["alert"]["status"], "new")
+        self.assertEqual(self.call(path + "&event=fixture:eth:1")[0], 400)
+        self.assertEqual(self.call(f"explain/{wid}?event=fixture:eth:5")[0], 400)
+
     def test_rule_impact_replays_both_predicates_without_requiring_alerts(self):
         wid = self.watch()
         self.ok("advance", dict(watch_id=wid))

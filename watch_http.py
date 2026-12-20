@@ -20,7 +20,7 @@ def handle(handler, path, query, write):
     collection, cases = handler.server.collection, handler.server.investigations
     parts = path.removeprefix("/api/watch/").split("/")
     action, *rest = parts
-    if query and (write or action not in {"replay", "inbox", "cases"}):
+    if query and (write or action not in {"replay", "inbox", "cases", "explain"}):
         raise ValueError("Unexpected query parameters.")
     if write:
         data = handler.payload()
@@ -64,7 +64,7 @@ def handle(handler, path, query, write):
     elif len(rest) == 1:
         number = identifier(rest[0])
         reads = {"overview": collection.overview, "rules": cases.rules,
-                 "case": cases.detail}
+                 "case": cases.detail, "rule-coverage": cases.rule_coverage}
         if action in reads:
             return handler.json(200, reads[action](number))
         if action == "export":
@@ -72,6 +72,10 @@ def handle(handler, path, query, write):
         params = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=4)
         if any(len(values) != 1 for values in params.values()):
             raise ValueError("Specify each filter once.")
+        if action == "explain":
+            if set(params) != {"event"} or not params["event"][0]:
+                raise ValueError("Choose one saved event.")
+            return handler.json(200, cases.explain_event(number, params["event"][0]))
         if action in {"inbox", "cases"}:
             allowed = {"before", "status"} | ({"rule", "linked"} if action == "inbox" else {"q", "event"})
             if set(params) - allowed:
