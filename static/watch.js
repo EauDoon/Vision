@@ -182,7 +182,8 @@ async function compareDraft(rule) {
 
 async function drawRules() {
   $("draft-result").replaceChildren();
-  const rows = await api("rules/" + watchId);
+  const report = await api("rule-coverage/" + watchId);
+  const rows = report.rules;
   const filter = $("inbox-rule");
   const selected = filter.value;
   filter.replaceChildren(new Option("All rules", ""), ...rows.map(rule =>
@@ -194,6 +195,9 @@ async function drawRules() {
   for (const rule of rows) {
     const item = el("li");
     item.append(el("strong", rule.name), el("p", rule.direction + " · " + rule.asset + " · minimum " + rule.min_raw + " raw units"));
+    const pending = rule.pending_blocks ? " · pending " + ranges(rule.pending_ranges) : "";
+    item.append(el("p", (report.coverage.observed_blocks - rule.pending_blocks) + " of " +
+      report.coverage.observed_blocks + " saved blocks evaluated" + pending));
     item.append(button(rule.enabled ? "Pause rule" : "Enable rule", async () => {
       await api("rule-state", {rule_id:rule.id, enabled:!rule.enabled});
       await drawRules();
@@ -423,7 +427,23 @@ async function replay() {
   const counts = el("dl", undefined, "ranges");
   coverage(counts, packet.coverage);
   output.append(counts);
-  for (const event of packet.events) output.append(evidenceDetails(event));
+  for (const event of packet.events) {
+    const details = evidenceDetails(event);
+    const explanation = el("ul");
+    details.append(button("Explain alerts", async () => {
+      const report = await api("explain/" + watchId + "?event=" + encodeURIComponent(event.id));
+      explanation.replaceChildren();
+      if (!report.rules.length) explanation.append(el("li", "No saved rules for this watch."));
+      for (const rule of report.rules) {
+        const match = rule.reasons.length ? "Mismatch · " + rule.reasons.join(", ") : "Matches";
+        const review = rule.alert ? " · Alert #" + rule.alert.id + " · " + rule.alert.status : " · No alert";
+        explanation.append(el("li", rule.name + (rule.enabled ? "" : " (paused)") + " · " + match +
+          (rule.evaluated ? " · evaluated" : " · not evaluated") + review));
+      }
+      return "Rule explanations refreshed for " + event.id;
+    }), explanation);
+    output.append(details);
+  }
 }
 
 $("watch-source").addEventListener("change", sourceForm);
