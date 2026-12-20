@@ -88,6 +88,33 @@ class ResolutionAmendmentCLI(unittest.TestCase):
         self.assertEqual(result.stdout,"")
         self.assertEqual({p.name:p.read_bytes() for p in self.d.iterdir()},before)
 
+    def test_compare_archives_in_file_order_requires_same_prior_returns(self):
+        self.history()
+        cli.ok(self.d, "export-amended", "base.zip", "one.json", "--zip", "-o", "fixed.zip")
+        (self.d/"alternate.zip").write_bytes(self.foreign)
+        (self.d/"same.zip").write_bytes(self.twin)
+        def compare(a, b):
+            return json.loads(cli.ok(self.d, "compare-resolutions", a, b))
+        result = compare("base.zip", "fixed.zip")
+        self.assertEqual(result["closed"], [2])
+        self.assertEqual(result["still_open"], [3, 4])
+        self.assertEqual(compare("fixed.zip", "base.zip")["reopened"], [2])
+        self.assertFalse(compare("base.zip", "same.zip")["changes"])
+        self.assertNotEqual(cli.run(self.d, "compare-resolutions", "base.zip", "alternate.zip").returncode, 0)
+
+    def test_reissue_uses_open_original_questions_and_preserves_source(self):
+        args = ("reissue-open", "base.zip", "--by", "Desk")
+        result = json.loads(cli.ok(self.d, *args, "-o", "new.json"))
+        after = json.loads((self.d/"new.json").read_bytes())
+        prior = json.loads(self.inputs["handoff.json"])
+        self.assertEqual(result["original_numbers"], [2, 3, 4])
+        self.assertEqual(after["brief"]["questions"], prior["brief"]["questions"][1:])
+        self.assertEqual(after["source"], prior["source"])
+        chosen = json.loads(cli.ok(self.d, *args, "--only", "4", "--only", "2", "-o", "subset.json"))
+        self.assertEqual(chosen["original_numbers"], [2, 4])
+        self.rejected(*args, "--only", "1")
+        self.rejected(*args, "--only", "3", "--only", "3")
+
     def test_corrected_exchange_matches_manual_restore_and_repack(self):
         one, two = self.history()
         args = ("export-amended", "base.zip", "one.json", "--expect-head-sha256", one["head_sha256"])
