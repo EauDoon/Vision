@@ -139,3 +139,33 @@ class DemoReportTests(unittest.TestCase):
         for start in ("2025-12-31", "2026-03-02", "2026-02-30"):
             with self.assertRaises(ValueError):
                 demo_period(start, "2026-03-01")
+
+    def test_hypothetical_sale_respects_event_order_and_fifo_exhaustion(self):
+        from reconcile import demo_sale
+        when = "2026-05-01T00:00:00Z"
+        report = demo_sale(when, "0.55", "2200")
+        sale = report["sale"]
+        self.assertEqual([m["quantity"] for m in sale["matches"]], ["0.5", "0.05"])
+        self.assertEqual((sale["proceeds"], sale["basis"], sale["gain"]), ("1210", "840", "370"))
+        self.assertEqual(report["totals"]["realized_gains"], "2620")
+        self.assertEqual(report["closing"]["basis"], "90")
+        self.assertEqual(demo_sale("2026-04-01T12:00:00Z", "0.6", "0")["closing"]["lots"], [])
+        for args in [("2026-04-01T11:59:59Z", "0.55", "2"), (when, "0.600000000000000001", "1"),
+                     (when, "0", "1"), (when, "0.1", "-1"), ("2025-12-31T23:59:59Z", "1", "1")]:
+            with self.assertRaises(ValueError):
+                demo_sale(*args)
+
+    def test_omitted_evidence_exposes_shortfalls_without_partial_totals(self):
+        from reconcile import demo_omissions
+        for dropped, missing in [(["buy-2"], "0.5"), (["opening-1"], "1.5"), (["opening-1", "buy-2"], "2.5")]:
+            result = demo_omissions(dropped)
+            self.assertEqual(result["shortfall"]["event_id"], "sell-3")
+            self.assertEqual(result["shortfall"]["missing"], missing)
+            self.assertIsNone(result["totals"])
+            self.assertIsNone(result["closing"])
+        valid = demo_omissions(["reward-4"])
+        self.assertEqual(valid["totals"], {"realized_gains": "2250", "income": "0"})
+        self.assertEqual(valid["closing"]["basis"], "750")
+        for bad in ([], ["unknown"], ["buy-2", "buy-2"]):
+            with self.assertRaises(ValueError):
+                demo_omissions(bad)
