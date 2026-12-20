@@ -3,7 +3,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from store import digest
-from watch_cases import verify
+from watch_cases import _flows, _triage_queue, verify
 
 SCHEMA = "vision/watch-case-comparison@1"
 LIMITS = [
@@ -244,3 +244,37 @@ def compare(before, after):
         direction = signs.pop()
         return dict(report, relationship=direction + "-consistent", direction_evidence=direction)
     return dict(report, relationship="order-indeterminate", direction_evidence="undetermined")
+
+
+def compare_impact(before, after):
+    """Compare amounts and pending work in file order, independently of case closure."""
+    report = compare(before, after)
+    report["schema"] = "vision/watch-case-impact@1"
+    report["impact"] = None
+    if report["relationship"] in ("different-scope", "divergent"):
+        return report
+
+    def snapshot(packet):
+        case = packet["case"]
+        amounts = {a["asset"]: int(a["net_raw"]) for a in _flows(case)["assets"]}
+        tasks = {row["event_id"]: row["reasons"] for row in _triage_queue(case["alerts"])["follow_up"]}
+        return amounts, tasks
+
+    left, prior = snapshot(before)
+    right, current = snapshot(after)
+    flows = [dict(asset=k, before_net=str(left.get(k, 0)), after_net=str(right.get(k, 0)),
+                  delta=str(right.get(k, 0) - left.get(k, 0))) for k in sorted(left.keys() | right.keys())]
+    tasks = []
+    for key in sorted(prior.keys() | current.keys()):
+        if key not in prior:
+            change = "entered queue"
+        elif key not in current:
+            change = "left queue"
+        elif prior[key] != current[key]:
+            change = "reason changed"
+        else:
+            change = "still pending"
+        tasks.append(dict(event_id=key, change=change, before=prior.get(key, []), after=current.get(key, [])))
+    report["impact"] = dict(flows=flows, follow_up=tasks)
+    report["limits"].append("Linked net changes and queue changes run from left to right. Leaving the queue need not mean resolution.")
+    return report
