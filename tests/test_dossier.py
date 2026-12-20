@@ -235,6 +235,32 @@ class Dossier(unittest.TestCase):
         self.assertEqual(changes["native:ETH", VAULT]["change"], "before only")
         self.assertNotIn(("native:ETH", TREASURY), changes)
 
+    def test_drivers_include_offsetting_changes_and_same_direction(self):
+        from store import VAULT
+        with self.store.db() as db:
+            result = compare_windows(db, A, "synthetic", (1100000,1100003), (1100004,1100007), drivers=True)
+        native = [r for r in result["drivers"] if r["asset"] == "native:ETH"]
+        self.assertEqual([(r["peer"],r["delta"]) for r in native],
+                         [(TREASURY, "-2375000000000000000"), (VAULT, "750000000000000000")])
+        for line in result["asset_changes"]:
+            self.assertEqual(sum(int(r["delta"]) for r in result["drivers"] if r["asset"] == line["asset"]),
+                             int(line["delta"]))
+
+    def test_peak_interval_uses_earliest_tie_with_sparse_and_empty_windows(self):
+        with self.store.db() as db:
+            windows = ((0,1100003), (1100004,2**53-1))
+            peaks = compare_windows(db, A, "synthetic", *windows, peak_blocks=2)["peaks"]
+            self.assertEqual([p["start"] for p in peaks], [1100001, 1100004])
+            self.assertEqual(peaks[1]["event_ids"], ["fixture:eth:4", "fixture:eth:5"])
+            subset = compare_windows(db, A, "synthetic", *windows, TOKEN, peer=TREASURY, peak_blocks=2)
+            self.assertIsNone(subset["peaks"][0])
+            self.assertEqual(subset["peaks"][1]["events"], 1)
+            for width in (0, 1100005):
+                with self.assertRaises(ValueError):
+                    compare_windows(db, A, "synthetic", *windows, peak_blocks=width)
+            with self.assertRaises(ValueError):
+                compare_windows(db, A, "live", *windows, drivers=True)
+
     def test_coverage(self):
         self.assertEqual(coverage([(1,6),(4,8),(11,12)],3,13),[[9,10],[13,13]])
         self.assertEqual(coverage([],0,0),[[0,0]])
