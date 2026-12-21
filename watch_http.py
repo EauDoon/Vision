@@ -45,6 +45,7 @@ def handle(handler, path, query, write):
             "triage-many": (cases.triage_many, ("watch_id", "alert_ids", "status")),
             "open-many": (cases.open_many, ("watch_id", "alert_ids", "title")),
             "open": (cases.open_case, ("alert_id", "title")),
+            "attach-many": (cases.attach_many, ("case_id", "alert_ids")),
             "attach": (cases.attach, ("case_id", "alert_id")),
             "note": (cases.note, ("case_id", "text")),
             "case-state": (cases.set_case, ("case_id", "status")),

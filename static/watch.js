@@ -7,6 +7,7 @@ let watchId = Number(params.get("watch")) || null;
 let caseId = Number(params.get("case")) || null;
 let watch = null;
 let currentCase = null;
+const noteDrafts = new Map();
 let busy = false;
 let lastAlert = null;
 let lastCase = null;
@@ -289,8 +290,15 @@ function updateSelection() {
   const selected = selectedAlerts();
   const count = selected.length;
   const linked = selected.some(box => box.dataset.linked === "true");
+  const attach = $("group-attach");
+  attach.hidden = currentCase?.status !== "open";
+  if (!attach.hidden) {
+    const room = 32 - currentCase.alerts.length;
+    attach.textContent = "Attach selection to case #" + currentCase.id + " (" + room + " spaces left)";
+    attach.disabled = !count || linked || count > room;
+  }
   $("selection-count").textContent = count + " selected · choose up to 32 alerts" +
-    (linked ? ". To open a case, deselect alerts already attached." : "");
+    (linked ? ". Deselect linked alerts before opening or extending a case." : "");
   $("group-triage").disabled = !count || count > 32;
   $("group-open").disabled = $("group-triage").disabled || linked;
 }
@@ -397,6 +405,7 @@ async function showCase() {
     return;
   }
   currentCase = detail;
+  $("case-note").value = noteDrafts.get(detail.id) || "";
   $("case-heading").textContent = "#" + detail.id + " · " + detail.title;
   $("case-meta").textContent = detail.status + " · " + detail.alerts.length + " linked alert(s) · " +
     detail.history.length + " of " + detail.history_total + " history entries shown";
@@ -579,6 +588,12 @@ listen("group-triage","click",async () => {
   await load();
   return result.changed + " alert statuses changed.";
 });
+listen("group-attach","click",async () => {
+  const alert_ids = selectedAlerts().map(box => Number(box.value));
+  await api("attach-many", {case_id:currentCase.id, alert_ids});
+  await load();
+  return "Selection attached to case #" + caseId + ".";
+});
 listen("group-case","submit",async () => {
   const alert_ids = selectedAlerts().map(box => Number(box.value));
   const saved = await api("open-many", {watch_id:watchId, alert_ids, title:$("group-title").value});
@@ -603,8 +618,14 @@ listen("clear-search","click",async () => {
 });
 listen("more-alerts","click",() => drawAlerts(true));
 listen("more-cases","click",() => drawCases(true));
+$("case-note").addEventListener("input", () => {
+  const value = $("case-note").value;
+  if (value) noteDrafts.set(currentCase.id, value);
+  else noteDrafts.delete(currentCase.id);
+});
 listen("note-form","submit",async () => {
   await api("note",{case_id:caseId,text:$("case-note").value});
+  noteDrafts.delete(caseId);
   $("case-note").value = "";
   await showCase();
   if (casePhrase) await drawCases();
