@@ -261,6 +261,46 @@ class Dossier(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare_windows(db, A, "live", *windows, drivers=True)
 
+    def test_gross_preserves_offsetting_flows_and_keeps_self_separate(self):
+        first = next(sample_events())
+        big = str(2**80 + 7)
+        with self.store.db() as db:
+            for name, sender, target in [("i", TREASURY, A), ("o", A, TREASURY), ("s", A, A)]:
+                self.store.insert_event(db, "synthetic", dict(first, id=name, block_number=8,
+                                        from_address=sender, to_address=target, raw_amount=big))
+        with self.store.db() as db:
+            report = compare_windows(db, A, "synthetic", (7, 8), (9, 10), gross_flows=True)
+            self.assertEqual(report["asset_changes"][0]["delta"], "0")
+            row = report["gross_flows"][0]
+            for key in ("raw_in", "raw_out", "raw_self"):
+                self.assertEqual(row[key], {"before": big, "after": "0", "delta": "-" + big})
+            narrow = compare_windows(db, A, "synthetic", (7, 8), (9, 10), peer=TREASURY,
+                                     gross_flows=True, quiet_blocks=True)
+            self.assertEqual(narrow["gross_flows"][0]["raw_self"]["before"], "0")
+            self.assertEqual(narrow["quiet_blocks"]["before"]["total"], 1)
+
+    def test_quiet_blocks_cover_edges_ties_empty_and_filtered_windows(self):
+        with self.store.db() as db:
+            report = compare_windows(db, A, "synthetic", (1099999, 1100003), (1100004, 1100009),
+                                     gross_flows=True, quiet_blocks=True)
+            self.assertEqual(report["quiet_blocks"]["before"]["longest"],
+                             {"start": 1099999, "end": 1100000, "blocks": 2})
+            self.assertEqual(report["quiet_blocks"]["after"]["total"], 3)
+            self.assertEqual(len(report["gross_flows"]), 2)
+            filtered = compare_windows(db, A, "synthetic", (1100003, 1100007), (1100008, 2**53-1),
+                                       TOKEN, peer=TREASURY, quiet_blocks=True)
+            self.assertEqual(filtered["quiet_blocks"]["before"]["longest"]["blocks"], 3)
+            self.assertEqual(filtered["quiet_blocks"]["after"]["total"], 2**53 - 1100008)
+            tie = compare_windows(db, A, "synthetic", (1100003, 1100005), (1100006, 1100006),
+                                  TOKEN, peer=TREASURY, quiet_blocks=True)
+            self.assertEqual(tie["quiet_blocks"]["before"]["longest"]["start"], 1100003)
+            full = compare_windows(db, A, "synthetic", (1100001, 1100003), (1100004, 1100006),
+                                   quiet_blocks=True)
+            self.assertIsNone(full["quiet_blocks"]["before"]["longest"])
+            for flag in ("quiet_blocks", "gross_flows"):
+                with self.assertRaises(ValueError):
+                    compare_windows(db, A, "live", (0, 1), (2, 3), **{flag: True})
+
     def test_coverage(self):
         self.assertEqual(coverage([(1,6),(4,8),(11,12)],3,13),[[9,10],[13,13]])
         self.assertEqual(coverage([],0,0),[[0,0]])
