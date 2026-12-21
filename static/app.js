@@ -68,7 +68,11 @@ function transferRow(event) {
   return row;
 }
 
+let failedSearch = null;
+
 function clearLedger() {
+  failedSearch = null;
+  $('retry-search').hidden = true;
   state.query = null;
   state.snapshot = null;
   $('source-mix').hidden = true;
@@ -147,8 +151,8 @@ async function search(query, trail = []) {
   $('result-count').textContent = 'Searching…';
   $('coverage').textContent = 'Reading the local transfer index…';
   $('ledger-table').setAttribute('aria-busy', 'true');
+  const params = searchParams(query, trail.at(-1));
   try {
-    const params = searchParams(query, trail.at(-1));
     const data = await request('/api/search?' + params);
     if (serial === state.searchSerial) state.params = params;
     if (serial !== state.searchSerial) return;
@@ -156,6 +160,9 @@ async function search(query, trail = []) {
     renderEvents(data, query);
   } catch (error) {
     if (serial !== state.searchSerial) return;
+    failedSearch = {query, trail, params};
+    $('retry-search').textContent = trail.length ? 'Retry page ' + (trail.length + 1) : 'Retry search';
+    updateExportAvailability();
     $('result-count').textContent = 'Search unavailable';
     $('coverage').classList.add('error');
     $('coverage').textContent = error.message + ' Retry the search to load indexed evidence.';
@@ -431,7 +438,16 @@ async function download(path, filename) {
   saveBlob(await response.blob(), filename);
 }
 
+function canRetrySearch() {
+  return failedSearch && failedSearch.params === searchParams($('query').value.trim(), failedSearch.trail.at(-1));
+}
+
+$('retry-search').addEventListener('click', () => {
+  if (canRetrySearch()) return search(failedSearch.query, failedSearch.trail);
+});
+
 function updateExportAvailability() {
+  $('retry-search').hidden = !canRetrySearch();
   if (state.query === null) return;
   const edited = searchParams($('query').value.trim(), state.snapshot?.after) !== state.params;
   $('export-search').disabled = !state.snapshot || edited;
