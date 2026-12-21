@@ -125,6 +125,34 @@ class DemoReportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 demo_prices(edits)
 
+    def test_monthly_carries_opening_inventory_and_reconciles_to_annual_totals(self):
+        from decimal import Decimal
+        from reconcile import demo_monthly
+        months = demo_monthly()["months"]
+        self.assertEqual(len(months), 12)
+        self.assertEqual(months[0]["opening"], {"quantity": "2", "basis": "2000"})
+        self.assertEqual(months[1]["added"], {"quantity": "1", "basis": "1500"})
+        self.assertEqual(months[2]["removed"], {"quantity": "2.5", "basis": "2750"})
+        self.assertEqual(months[3]["added"], {"quantity": "0.1", "basis": "180"})
+        self.assertEqual(months[-1]["closing"], {"quantity": "0.6", "basis": "930"})
+        for previous, current in zip(months, months[1:]):
+            self.assertEqual(previous["closing"], current["opening"])
+        for field, total in reconcile(demo_case())["totals"].items():
+            self.assertEqual(sum(Decimal(m["totals"][field]) for m in months), Decimal(total))
+
+    def test_price_attribution_keeps_cancelling_changes_and_fractional_basis(self):
+        from reconcile import demo_prices
+        edits = [("buy-2", "1600"), ("sell-3", "2020"), ("reward-4", "2000")]
+        baseline = demo_prices(edits)
+        report = demo_prices(edits, attribute=True)
+        attribution = report.pop("attribution")
+        self.assertEqual(report, baseline)
+        self.assertEqual([r["delta"]["realized_gains"] for r in attribution["individual"]], ["-50", "50", "0"])
+        self.assertEqual(attribution["combined"], {"realized_gains": "0", "income": "20", "closing_basis": "70"})
+        self.assertEqual(demo_prices(edits[::-1], attribute=True)["attribution"]["combined"], attribution["combined"])
+        tiny = demo_prices([("buy-2", "1500.000000000000000001")], attribute=True)
+        self.assertEqual(tiny["attribution"]["combined"]["closing_basis"], "0.0000000000000000005")
+
     def test_period_opening_consumes_prior_sales(self):
         from reconcile import demo_period
         first = demo_period("2026-01-01", "2026-03-31")
