@@ -298,6 +298,38 @@ class Dossier(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare_windows(db, A, "live", *windows, drivers=True)
 
+    def test_volume_spans_use_whole_blocks_exact_thresholds_and_earliest_ties(self):
+        from dossier import _volume_spans
+        unit = 2**80 + 1
+        events = [dict(asset_id="asset", direction=side, block_number=h, raw_amount=str(n * unit))
+                  for side, h, n in [("in", 4, 1), ("in", 4, 2), ("in", 7, 3), ("self", 8, 0)]]
+        incoming, self_row = _volume_spans({"events": events}, 50)
+        self.assertEqual(incoming["span"], dict(start=4, end=4, blocks=1, share="1/2", raw=str(3 * unit)))
+        self.assertIsNone(self_row["span"])
+        self.assertEqual(_volume_spans({"events": events}, 51)[0]["span"]["blocks"], 4)
+        self.assertEqual(_volume_spans({"events": []}, 100), [])
+
+    def test_sweep_matches_every_fresh_split_and_keeps_the_last_block_on_the_right(self):
+        with self.store.db() as db:
+            report = compare_windows(db, A, "synthetic", (1100001, 1100003), (1100004, 1100006),
+                                     split_sweep=True, volume_span=70)
+            token = next(r for r in report["volume_spans"]["after"] if r["asset"] == TOKEN)
+            self.assertEqual(token["span"]["blocks"], 3)
+            for h in range(1100001, 1100006):
+                split = compare_windows(db, A, "synthetic", (1100001, h), (h + 1, 1100006))
+                for row, change in zip(report["split_sweep"], split["asset_changes"], strict=True):
+                    values = [r["delta"] for r in row["ranges"] if r["first"] <= h <= r["last"]]
+                    self.assertEqual(values, [change["delta"]])
+            sparse = compare_windows(db, A, "synthetic", (0, 1100003), (1100004, 2**53-1), TOKEN,
+                                     peer=TREASURY, split_sweep=True)
+            self.assertEqual(sum(sparse["split_sweep"][0]["counts"].values()), 2**53-1)
+            for args in (dict(volume_span=0), dict(volume_span=101), dict(split_sweep=True)):
+                with self.assertRaises(ValueError):
+                    compare_windows(db, A, "synthetic", (0, 1), (3, 4), **args)
+            for args in (dict(volume_span=1), dict(split_sweep=True)):
+                with self.assertRaises(ValueError):
+                    compare_windows(db, A, "live", (0, 1), (2, 4), **args)
+
     def test_gross_preserves_offsetting_flows_and_keeps_self_separate(self):
         first = next(sample_events())
         big = str(2**80 + 7)
