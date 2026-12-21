@@ -121,6 +121,10 @@ Use `python3 reconcile.py --omit buy-2` to see what happens when a source is mis
 
 To see what a different purchase price would change, run `python3 reconcile.py --price buy-2 1600`. The hypothetical sale basis rises to USD 2,800. The JSON keeps the original prices and identifies each assumption separately. Repeat `--price EVENT USD` for distinct events (`opening-1`, `buy-2`, `sell-3` or `reward-4`). No record is saved.
 
+Run `python3 reconcile.py --price buy-2 1600 --price sell-3 2020 --attribute` to see why the combined fictional gain is unchanged. One assumption lowers the gain by USD 50 and the other raises it by USD 50. The report compares each assumption with the same original sample and shows combined changes to gains, income and closing basis.
+
+Run `python3 reconcile.py --monthly` to follow all twelve months of fictional inventory. Each opening carries over the previous closing. Additions include purchases and income lots. Removals show the quantity and FIFO basis used by sales. Months without activity stay visible. The report stops if quantities or basis do not reconcile.
+
 Run `python3 reconcile.py --period 2026-04-01 2026-06-30` for a quarterly review. The dates include both endpoints in UTC. Earlier sales reduce the opening inventory, so April starts with half a unit and USD 750 of basis. The reward brings closing basis to USD 930. The period report omits annual declarations.
 
 Run `python3 reconcile.py --lots` for a CSV showing each starting purchase or reward, how much of its basis the sale used and how much remains. The opening purchase is exhausted. Half of the second purchase remains alongside the untouched reward.

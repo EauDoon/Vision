@@ -13,6 +13,7 @@ from decimal import Decimal, localcontext
 import hashlib
 import json
 import re
+from calendar import monthrange
 
 PACK = {"id": "VISION-DEMO-FIFO", "version": "1.0", "jurisdiction": None}
 LIMITATIONS = [
@@ -255,7 +256,7 @@ def _illustration(case):
     return result
 
 
-def demo_prices(overrides):
+def demo_prices(overrides, *, attribute=False):
     """Keep the observed and hypothetical price sources distinct."""
     case = demo_case()
     original = _illustration(case)
@@ -278,9 +279,30 @@ def demo_prices(overrides):
         return dict(totals=report["totals"], inventory=_inventory(report["lots"]),
                     disposals=report["disposals"], income_events=report["income_events"])
 
-    return dict(dataset="synthetic", case_id=case["case_id"], currency=case["currency"],
-                hypothetical=True, changes=list(changes.values()), original=summary(original),
-                revised=summary(revised), limitations=revised["limitations"])
+    report = dict(dataset="synthetic", case_id=case["case_id"], currency=case["currency"],
+                  hypothetical=True, changes=list(changes.values()), original=summary(original),
+                  revised=summary(revised), limitations=revised["limitations"])
+    if attribute:
+        def values(snapshot):
+            return {**snapshot["totals"], "closing_basis": snapshot["inventory"]["basis"]}
+
+        baseline = values(report["original"])
+
+        def difference(snapshot):
+            return {key: _string(Decimal(amount) - Decimal(baseline[key]))
+                    for key, amount in values(snapshot).items()}
+
+        # Price changes do not affect FIFO quantities. Replay each assumption
+        # in isolation to expose offsetting effects in the combined result.
+        with localcontext() as context:
+            context.prec = 110
+            rows = []
+            for change in changes.values():
+                ident = change["event_id"]
+                single = demo_prices([(ident, change["hypothetical_price"])])
+                rows.append(dict(event_id=ident, delta=difference(single["revised"])))
+            report["attribution"] = dict(individual=rows, combined=difference(report["revised"]))
+    return report
 
 
 def demo_period(start, end):
@@ -299,6 +321,42 @@ def demo_period(start, end):
                 period=period, opening=_inventory(opening["lots"]), closing=_inventory(closing["lots"]),
                 totals=closing["totals"], disposals=closing["disposals"],
                 income_events=closing["income_events"], limitations=closing["limitations"])
+
+
+def demo_monthly():
+    """Reconcile the fictional year's quantity and basis including inactive months."""
+    case = demo_case()
+    year = _day(case["period"]["start"], "start").year
+    rows = []
+    with localcontext() as context:
+        context.prec = 110
+        for month in range(1, 13):
+            first = date(year, month, 1)
+            last = date(year, month, monthrange(year, month)[1])
+            result = demo_period(first.isoformat(), last.isoformat())
+            acquired = acquired_basis = disposed = Decimal(0)
+            for event in case["events"]:
+                if not first <= _instant(event["timestamp"], "event date").date() <= last:
+                    continue
+                quantity = Decimal(event["quantity"])
+                if event["kind"] == "disposal":
+                    disposed += quantity
+                else:
+                    acquired += quantity
+                    acquired_basis += quantity * Decimal(event["unit_price"])
+            released = sum((Decimal(d["basis"]) for d in result["disposals"]), Decimal(0))
+            opening, closing = (dict(quantity=result[key]["quantity"], basis=result[key]["basis"])
+                                for key in ("opening", "closing"))
+            if (Decimal(opening["quantity"]) + acquired - disposed != Decimal(closing["quantity"])
+                    or Decimal(opening["basis"]) + acquired_basis - released != Decimal(closing["basis"])
+                    or (rows and rows[-1]["closing"] != opening)):
+                raise ValueError("Monthly inventory does not reconcile.")
+            rows.append(dict(period=result["period"], opening=opening, closing=closing,
+                             added=dict(quantity=_string(acquired), basis=_string(acquired_basis)),
+                             removed=dict(quantity=_string(disposed), basis=_string(released)),
+                             totals=result["totals"]))
+    return dict(dataset="synthetic", case_id=case["case_id"], currency=case["currency"],
+                months=rows, limitations=result["limitations"])
 
 
 def demo_sale(timestamp, quantity, unit_price):
@@ -358,11 +416,16 @@ def main(argv=None):
                       help="Model a hypothetical unit price for a sample event. Repeat for different IDs.")
     mode.add_argument("--period", nargs=2, metavar=("START", "END"),
                       help="Show opening and closing lots and activity for inclusive UTC dates in 2026.")
+    mode.add_argument("--monthly", action="store_true", help="Reconcile inventory and basis for every sample month.")
+    parser.add_argument("--attribute", action="store_true",
+                        help="With --price, isolate each assumption's effect on gains, income and closing basis.")
     mode.add_argument("--sale", nargs=3, metavar=("UTC", "QUANTITY", "USD"),
                       help="Model an additional fictional disposal and inspect the matched lots.")
     mode.add_argument("--omit", action="append", metavar="EVENT",
                       help="Remove a sample source and locate missing inventory. Repeat for distinct IDs.")
     args = parser.parse_args(argv)
+    if args.attribute and not args.price:
+        parser.error("--attribute requires --price")
     try:
         if args.lots:
             rows = demo_lots()
@@ -374,7 +437,9 @@ def main(argv=None):
         elif args.omit:
             print(json.dumps(demo_omissions(args.omit), indent=2))
         elif args.price:
-            print(json.dumps(demo_prices(args.price), indent=2))
+            print(json.dumps(demo_prices(args.price, attribute=args.attribute), indent=2))
+        elif args.monthly:
+            print(json.dumps(demo_monthly(), indent=2))
         elif args.period:
             print(json.dumps(demo_period(*args.period), indent=2))
         else:

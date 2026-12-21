@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Reconcile month-by-month inventory in the fictional FIFO example and isolate each hypothetical price change's effect on gains, income and closing basis.
+
 Find the shortest block interval covering a chosen share of fictional volume and compare net changes at every possible split between adjacent windows.
 
 Trace changes between consecutive saved case exports and identify differing triage decisions on two copies of an earlier case.
