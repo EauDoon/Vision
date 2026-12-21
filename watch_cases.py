@@ -916,17 +916,41 @@ def _flows(case):
             "events": sorted(events.values(), key=lambda e: (e["block_number"], e["event_id"]))}
 
 
-def _timeline(case):
+def _timeline(first, *others):
     """Interleave the recorded UTC times while preserving each stream's identifiers."""
-    rows = [{"stream": "case", **entry} for entry in case["history"]]
-    for alert in case["alerts"]:
-        rows.extend({"stream": "triage", "alert_id": alert["id"], "event_id": alert["event_id"], **entry}
-                    for entry in alert["triage"])
+    rows = []
+    for case in (first, *others):
+        origin = {"case_id": case["id"]} if others else {}
+        rows.extend({**origin, "stream": "case", **entry} for entry in case["history"])
+        for alert in case["alerts"]:
+            rows.extend({**origin, "stream": "triage", "alert_id": alert["id"], "event_id": alert["event_id"],
+                         **entry} for entry in alert["triage"])
     for row in rows:
         row["at"] = row["at"].replace("+00:00", "Z")
     rows.sort(key=lambda r: (r["at"], r["stream"], r["id"]))
     return {"order": "Recorded UTC seconds. Ties sorted by stream and ID do not imply causality.",
             "entries": rows}
+
+
+def _response_times(alerts):
+    """Measure first decisions in recorded sequence, even for alerts later reopened."""
+    rows = []
+    for alert in sorted(alerts, key=lambda a: (a["case_id"], a["id"])):
+        start, *changes = alert["triage"]
+        # Verification requires new first and a different state on each transition.
+        first = changes[0] if changes else None
+        seconds = None
+        if first:
+            elapsed = datetime.fromisoformat(first["at"].replace("Z", "+00:00")) - datetime.fromisoformat(
+                start["at"].replace("Z", "+00:00"))
+            _require(elapsed.days >= 0, "First decision precedes alert creation. Check the recorded clock.")
+            seconds = int(elapsed.total_seconds())
+        rows.append(dict(case_id=alert["case_id"], alert_id=alert["id"], rule_name=alert["rule_name"],
+                         created_at=start["at"], first_decision=first, seconds=seconds, current=alert["status"]))
+    observed = [row["seconds"] for row in rows if row["seconds"] is not None]
+    return dict(scope="Time from alert creation to first review or dismissal. Reopening does not reset this time.",
+                pending_first_decision=len(rows) - len(observed), longest_seconds=max(observed, default=None),
+                alerts=rows)
 
 
 def _triage_queue(alerts):
@@ -1047,6 +1071,10 @@ def _case_report(packets, mode):
         report = _fixture_report(mode, watch, coverage, alerts, fixture)
     elif mode == "flows":
         report = _flows({"alerts": alerts})
+    elif mode == "timeline":
+        report = _timeline(*cases)
+    elif mode == "response":
+        report = _response_times(alerts)
     else:
         report = {"triage": _triage_queue, "counterparties": _counterparties, "rework": _rework}[mode](alerts)
     sources = [{"case_id": p["case"]["id"], "packet_sha256": p["sha256"],
@@ -1059,19 +1087,19 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Check the checksum, evidence links, and scope of a saved Vision case.")
     parser.add_argument("--verify", required=True, metavar="FILE")
     parser.add_argument("--with-case", action="append", default=[], metavar="FILE",
-                        help="Include another case from the same watch for any report except timeline (up to three).")
-    parser.add_argument("--report", choices=("flows", "timeline", "triage", "counterparties", "rework",
+                        help="Include another case from the same watch and coverage (up to three).")
+    parser.add_argument("--report", choices=("flows", "timeline", "response", "triage", "counterparties", "rework",
                                             "fixture-context", "fixture-funding"),
-                        help="Show flows, peers, history, decisions or fictional coverage and funding.")
+                        help="Show flows, peers, history, first response times, decisions or fictional coverage and funding.")
     args = parser.parse_args(argv)
-    if args.with_case and (len(args.with_case) > 3 or args.report in (None, "timeline")):
-        parser.error("Choose a report other than timeline and up to three additional cases.")
+    if args.with_case and (len(args.with_case) > 3 or args.report is None):
+        parser.error("Choose a report and up to three additional cases.")
     try:
         packet = read_packet(args.verify)
         others = [read_packet(path) for path in args.with_case]
     except (OSError, ValueError, RecursionError):
         parser.exit(1, "Case verification failed. Check the file, packet checksum and internal evidence.\n")
-    if others or args.report in ("triage", "counterparties", "rework", "fixture-context", "fixture-funding"):
+    if others or args.report in ("triage", "counterparties", "rework", "response", "fixture-context", "fixture-funding"):
         try:
             result = _case_report([packet, *others], args.report)
         except ValueError as exc:
