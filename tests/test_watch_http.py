@@ -61,6 +61,27 @@ class WatchHTTP(unittest.TestCase):
         return self.ok("create", dict(name="Audit sample", source=source, address=DEMO_ADDRESS,
                        start=1100000, end=1100007))["id"]
 
+    def test_attach_selection_is_atomic_and_repeatable(self):
+        wid = self.watch()
+        for n in range(12):
+            self.ok("rule", dict(watch_id=wid, name=str(n), asset="native", direction="any", min_raw="0"))
+        for _ in range(2):
+            self.ok("advance", {"watch_id": wid})
+        ids = [a["id"] for a in self.ok(f"inbox/{wid}")]
+        cid = self.ok("open-many", dict(watch_id=wid, title="First", alert_ids=ids[:30]))["id"]
+        self.ok("open", dict(alert_id=ids[-1], title="Other"))
+        before = self.ok(f"export/{cid}")
+        for selected in (ids[30:33], [ids[30], ids[-1]], [ids[30], ids[30]], []):
+            code, _ = self.call("attach-many", dict(case_id=cid, alert_ids=selected))
+            self.assertEqual(code, 400)
+            self.assertEqual(self.ok(f"export/{cid}"), before)
+        request = dict(case_id=cid, alert_ids=ids[29:32])
+        self.ok("attach-many", request)
+        after = self.ok(f"export/{cid}")
+        self.assertEqual([r["alert_id"] for r in after["case"]["history"][1:]], ids[:32])
+        self.ok("attach-many", request)
+        self.assertEqual(self.ok(f"export/{cid}"), after)
+
     def test_killed_process_resume_rules_case_and_offline_packet(self):
         wid = self.watch()
         self.ok("rule", dict(watch_id=wid, name="Incoming ETH", asset="native", direction="in", min_raw="1"))
