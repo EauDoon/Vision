@@ -302,15 +302,35 @@ function updateSelection() {
   $("group-open").disabled = $("group-triage").disabled || linked;
 }
 
+// A replacement invalidates the previous filter's rows and cursor together.
+// A failed append instead keeps the loaded page and the same retry cursor.
+async function readWatchPage(path, list, more, append, retry) {
+  if (!append) {
+    list.replaceChildren();
+    more.hidden = true;
+    if (list.id === "alerts") updateSelection();
+  }
+  try {
+    return await api(path);
+  } catch (error) {
+    if (!append) {
+      const item = el("li");
+      item.append(button(list.id === "alerts" ? "Retry alerts" : "Retry investigations", retry));
+      list.append(item);
+    }
+    throw error;
+  }
+}
+
 async function drawAlerts(append = false) {
   const query = new URLSearchParams();
   if ($("inbox-filter").value) query.set("status", $("inbox-filter").value);
   if ($("inbox-linked").value) query.set("linked", $("inbox-linked").value);
   if ($("inbox-rule").value) query.set("rule", $("inbox-rule").value);
-  if (append && lastAlert) query.set("before", lastAlert);
-  const rows = await api("inbox/" + watchId + "?" + query);
+  if (!append) lastAlert = null;
+  if (lastAlert) query.set("before", lastAlert);
   const list = $("alerts");
-  if (!append) list.replaceChildren();
+  const rows = await readWatchPage("inbox/" + watchId + "?" + query, list, $("more-alerts"), append, drawAlerts);
   if (!rows.length && !append) list.append(el("li", "No alerts match this view.", "empty"));
   for (const row of rows) {
     const item = el("li");
@@ -380,10 +400,10 @@ async function drawCases(append = false) {
   if (caseEvent) query.set("event", caseEvent);
   if (casePhrase) query.set("q", casePhrase);
   if ($("case-status").value) query.set("status", $("case-status").value);
-  if (append && lastCase) query.set("before", lastCase);
-  const rows = await api("cases/" + watchId + "?" + query);
+  if (!append) lastCase = null;
+  if (lastCase) query.set("before", lastCase);
   const list = $("cases");
-  if (!append) list.replaceChildren();
+  const rows = await readWatchPage("cases/" + watchId + "?" + query, list, $("more-cases"), append, drawCases);
   if (!rows.length && !append) list.append(el("li", "No investigations match this view.", "empty"));
   for (const row of rows) {
     const item = el("li");
@@ -478,7 +498,10 @@ async function load() {
     setLocation();
     throw error;
   }
-  await Promise.all([drawRules(), drawCases(), drawAlerts()]);
+  // Keep controls inert until sibling requests have also finished updating the lists.
+  const results = await Promise.allSettled([drawRules(), drawCases(), drawAlerts()]);
+  const failed = results.find(result => result.status === "rejected");
+  if (failed) throw failed.reason;
   setLocation();
 }
 
