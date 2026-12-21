@@ -45,6 +45,31 @@ class ComparisonCommand(unittest.TestCase):
         return subprocess.run([sys.executable, str(ROOT / "compare_cases.py"), str(left), str(right),
                                "--format", mode, *options], cwd=self.folder, capture_output=True, text=True, timeout=10)
 
+    def test_series_preserves_reverse_step_and_verifies_all_files_before_writing(self):
+        options = ["--then", self.before]
+        result = self.compare(self.before, self.after, "json", *options)
+        series = json.loads(result.stdout)
+        self.assertEqual(series["endpoints"], "identical")
+        self.assertEqual(series["review_steps"], [2])
+        self.assertEqual([s["relationship"] for s in series["steps"]], ["forward-consistent", "reverse-consistent"])
+        self.assertEqual(series["steps"][1]["impact"]["flows"][0]["delta"], "-125000000000000000")
+        self.assertEqual(self.compare(self.before, self.after, "text", *options).returncode, 2)
+        self.assertEqual(self.compare(self.before, self.after, "json", *(options * 7)).returncode, 2)
+        output = self.folder / "invalid-series.json"
+        fail = self.compare(self.before, self.after, "json", *options, "--then", self.folder / "missing", "-o", output)
+        self.assertIn("Input 4", fail.stderr)
+        self.assertFalse(output.exists())
+
+    def test_branches_ignore_later_attachments_and_reject_a_later_base(self):
+        result = self.compare(self.before, self.after, "json", "--base", self.before)
+        self.assertEqual(json.loads(result.stdout)["decisions"], [])
+        failed = self.compare(self.before, self.after, "json", "--base", self.after)
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("baseline", failed.stderr)
+        self.assertEqual(self.compare(self.before, self.after, "json", "--base", self.before, "--impact").returncode, 2)
+        duplicate = self.compare(self.before, self.after, "json", "--base", self.before, "--base", self.after)
+        self.assertEqual(duplicate.returncode, 2)
+
     def test_named_output_matches_stdout_and_refuses_to_replace_a_report(self):
         for mode in ("text", "json", "html"):
             with self.subTest(mode=mode):

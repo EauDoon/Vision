@@ -14,7 +14,15 @@ python3 compare_cases.py earlier.json later.json --format html -o review.html
 
 With `-o` or `--output`, Vision saves the completed report to a new file. An occupied filename produces an error and preserves the existing file. Omit `-o` to print the report to standard output. The HTML opens directly in a browser, prints without a server, and includes case notes from the compared history. It works with JavaScript and network access disabled.
 
-Each input must pass the same evidence verification as `python3 watch_cases.py --verify FILE`. The command reports which input failed and exits with status 1 before writing a comparison. It accepts files up to 16 MiB each. Valid differing or incompatible inputs produce an ordinary comparison and exit with status 0. Automation can read the JSON `relationship` field.
+Each input must pass the same evidence verification as `python3 watch_cases.py --verify FILE`. The command reports which input failed and exits with status 1 before writing a comparison. It accepts files up to 16 MiB each. In a two-file comparison, valid differing or incompatible inputs produce an ordinary comparison and exit with status 0. Automation can read the JSON `relationship` field.
+
+### Review a sequence of exports
+
+Run `python3 compare_cases.py first.json second.json --then third.json --then fourth.json --format json` to see each adjacent change in queue and linked amounts. Supply three to eight exports in the order you want to inspect. The report compares the endpoints separately. Each number in `review_steps` marks the start of a step that needs attention, counting from 1. Inspect the step's relationship and conflicts. An incompatible pair has no impact calculation. File order cannot prove chronology.
+
+### Compare work on two copies
+
+Run `python3 compare_cases.py left.json right.json --base original.json --format json` to isolate decisions recorded since the original on either copy. Both copies must match or extend the baseline, or the command exits 1. For each changed baseline alert, compare the two sequences of new decisions. Only changes on both sides ending in different states count as disagreements. Later attachments are outside this view. The report leaves the copies untouched and cannot establish shared origin.
 
 ## Read the result
 

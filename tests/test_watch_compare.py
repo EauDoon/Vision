@@ -82,6 +82,22 @@ class CaseComparison(unittest.TestCase):
         self.assertEqual(impact["follow_up"][0]["change"], "reason changed")
         self.assertEqual(impact["follow_up"][0]["after"], ["mixed decisions"])
 
+    def test_decision_disputes_require_changes_on_both_copies(self):
+        from watch_compare import compare_branches
+        alert = self.first["case"]["alerts"][0]["id"]
+        self.work.triage(alert, "reviewed")
+        left = self.work.export(self.cid)
+        self.work.triage(alert, "dismissed")
+        right = self.work.export(self.cid)
+        report = compare_branches(self.first, left, right)
+        self.assertEqual(report["disagreements"], [alert])
+        self.assertEqual([r["status"] for r in report["decisions"][0]["right"]], ["reviewed", "dismissed"])
+        for a, b, outcome in [(left, left, "same status"), (left, self.first, "left only"),
+                              (self.first, right, "right only")]:
+            report = compare_branches(self.first, a, b)
+            self.assertEqual(report["decisions"][0]["outcome"], outcome)
+            self.assertEqual(report["disagreements"], [])
+
     def test_progressed_and_reversed_real_snapshots(self):
         after = self.progressed()
         prior_copy = copy.deepcopy(self.first)
