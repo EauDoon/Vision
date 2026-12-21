@@ -390,13 +390,20 @@ class WatchCaseTests(unittest.TestCase):
             path.write_text(json.dumps(self.work.export(case["id"])))
             paths.append(str(path))
 
-        def run(mode, other):
+        def run(mode, other, *extra):
             return subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / "watch_cases.py"),
-                                   "--verify", paths[0], "--with-case", other, "--report", mode],
+                                   "--verify", paths[0], "--with-case", other, "--report", mode, *extra],
                                   capture_output=True, text=True)
 
         result = json.loads(run("flows", paths[1]).stdout)
         self.assertEqual((result["alert_count"], result["event_count"]), (4, 2))
+        overlap = json.loads(run("rule-overlap", paths[1]).stdout)
+        self.assertEqual([r["exclusive"] for r in overlap["rules"]], [[], []])
+        self.assertEqual(overlap["pairs"][0]["shared"], sorted(e["event_id"] for e in result["events"]))
+        self.assertEqual(run("backlog", paths[1]).returncode, 2)
+        self.assertEqual(run("backlog", paths[1], "--as-of", "2026-02-29T00:00:00Z").returncode, 1)
+        backlog = json.loads(run("backlog", paths[1], "--as-of", "9999-12-31T23:59:59Z").stdout)
+        self.assertEqual(backlog["counts"], {"new": 2, "reviewed": 1, "dismissed": 1})
         self.assertEqual(result["assets"][0]["net_raw"], "1750000000000000000")
         tasks = json.loads(run("triage", paths[1]).stdout)["follow_up"]
         self.assertEqual([t["reasons"] for t in tasks], [["mixed decisions"], ["unreviewed"]])
@@ -425,6 +432,30 @@ class WatchCaseTests(unittest.TestCase):
             result = run(mode, paths[1])
             self.assertEqual((result.returncode, result.stdout), (1, ""))
             self.assertIn("matching coverage", result.stderr)
+
+    def test_backlog_tracks_latest_pending_spell_inclusive_ties_and_clock_errors(self):
+        from watch_cases import _backlog
+        t0, t1 = "2025-01-01T23:59:59Z", "2025-01-02T00:00:00+00:00"
+        changes = [dict(id=i, status=status, at=t) for i, (status, t) in
+                   enumerate([("new", t0), ("dismissed", t1), ("new", t1)], 1)]
+        alerts = [dict(id=1, case_id=1, rule_name="A", event_id="X", triage=changes)]
+        self.assertEqual(_backlog(alerts, "2025-01-01T00:00:00Z")["not_yet_created"], 1)
+        self.assertFalse(_backlog(alerts, t0)["pending"][0]["reopened"])
+        pending = _backlog(alerts, "2025-01-02T00:00:03Z")["pending"][0]
+        self.assertEqual((pending["seconds"], pending["reopened"]), (3, True))
+        self.assertEqual(_backlog(alerts, t1)["pending"][0]["seconds"], 0)
+        changes[-1]["at"] = t0
+        with self.assertRaisesRegex(ValueError, "backwards"):
+            _backlog(alerts, t0)
+
+    def test_three_rules_share_one_event_without_losing_exclusive_hits(self):
+        from watch_cases import _rule_overlap
+        hits = [dict(rule_id=r, rule_name=str(r), event_id=e) for r, e in
+                [(3, "a"), (2, "a"), (1, "a"), (2, "b"), (4, "c")]]
+        report = _rule_overlap(hits)
+        self.assertEqual([p["rule_ids"] for p in report["pairs"]], [[1, 2], [1, 3], [2, 3]])
+        self.assertEqual([r["exclusive"] for r in report["rules"]], [[], ["b"], [], ["c"]])
+        self.assertEqual(report["event_count"], 3)
 
     def test_first_response_preserves_reopen_and_refuses_reversed_clock(self):
         from watch_cases import _response_times
