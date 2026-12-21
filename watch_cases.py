@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import deque
 from datetime import datetime
 from itertools import combinations
 import json
@@ -57,10 +58,11 @@ CREATE TABLE IF NOT EXISTS case_history (
 );
 CREATE INDEX IF NOT EXISTS case_history_case ON case_history(case_id,id);
 """
-ALERT_SELECT = """SELECT a.id,a.watch_id,a.rule_id,r.name AS rule_name,a.event_id,a.status,
- a.direction,a.asset,a.raw_amount,a.block_number,a.created_at,l.case_id
- FROM case_alerts a JOIN case_rules r ON r.id=a.rule_id
+ALERT_COLUMNS = """SELECT a.id,a.watch_id,a.rule_id,r.name AS rule_name,a.event_id,a.status,
+ a.direction,a.asset,a.raw_amount,a.block_number,a.created_at,l.case_id"""
+ALERT_TABLES = """ FROM case_alerts a JOIN case_rules r ON r.id=a.rule_id
  LEFT JOIN case_links l ON l.alert_id=a.id"""
+ALERT_SELECT = ALERT_COLUMNS + ALERT_TABLES
 
 
 def _id(value):
@@ -382,12 +384,10 @@ class Casework:
             return {"watch_id": watch_id, "matched": 0, "created": 0}
         coverage = self.collection.overview_in(db, watch_id)["coverage"]
         observed = (height for start, end in coverage["observed_ranges"] for height in range(start, end + 1))
-        for height in observed:
-            pending = [r for r in rules if (r["id"], height) not in seen]
-            if not pending:
-                continue
-            replay = self.collection.replay_in(db, watch_id, height, height)
-            for event in replay["events"]:
+        remaining = {height: [r for r in rules if (r["id"], height) not in seen] for height in observed}
+        for height, events in self._pending_events(db, watch_id, remaining):
+            pending = remaining[height]
+            for event in events:
                 direction = _direction(event, scope["address"])
                 for rule in pending:
                     if not _matches(rule, direction, event):
@@ -405,6 +405,17 @@ class Casework:
                         created += 1
             db.executemany("INSERT INTO case_rule_blocks VALUES(?,?)", ((r["id"], height) for r in pending))
         return {"watch_id": watch_id, "matched": matched, "created": created}
+
+    def _pending_events(self, db, watch_id, remaining):
+        """Replay only contiguous pending blocks, bounded by the collection window."""
+        for start, end in _ranges(h for h in remaining if remaining[h]):
+            for first in range(start, end + 1, WINDOW):
+                last = min(first + WINDOW - 1, end)
+                blocks = {height: [] for height in range(first, last + 1)}
+                for event in self.collection.replay_in(db, watch_id, first, last)["events"]:
+                    blocks[event["block_number"]].append(event)
+                # Empty observed blocks advance their own rule cursors too.
+                yield from blocks.items()
 
     def inbox(self, watch_id, status=None, before_id=None, limit=100, *, rule_id=None, linked=None):
         before_id = _page(before_id, limit)
@@ -570,7 +581,27 @@ class Casework:
             scope = _scope(db, watch_id)
             coverage = self.collection.overview_in(db, watch_id)["coverage"]
             case.update(watch=scope, coverage=coverage)
-            alerts = [dict(r) for r in db.execute(ALERT_SELECT + " WHERE l.case_id=? ORDER BY a.id", (case_id,))]
+            sql = ALERT_COLUMNS + ",a.event_digest" + ALERT_TABLES + " WHERE l.case_id=? ORDER BY a.id"
+            alerts = [dict(r) for r in db.execute(sql, (case_id,))]
+            rules = {}
+            for row in db.execute("""
+                SELECT * FROM case_rules WHERE id IN (
+                    SELECT a.rule_id FROM case_links l JOIN case_alerts a ON a.id=l.alert_id WHERE l.case_id=?
+                )
+            """, (case_id,)):
+                rules[row["id"]] = dict(row, enabled=bool(row["enabled"]))
+            # Stream in history order, retaining the same bounded tail per alert.
+            histories = {a["id"]: deque(maxlen=MAX_TRIAGE) for a in alerts}
+            totals = dict.fromkeys(histories, 0)
+            for row in db.execute("""
+                SELECT t.alert_id,t.id,t.status,t.at FROM case_links l
+                JOIN case_triage t ON t.alert_id=l.alert_id WHERE l.case_id=?
+                ORDER BY l.alert_id,t.id
+            """, (case_id,)):
+                aid = row["alert_id"]
+                if aid in histories:
+                    histories[aid].append({k: row[k] for k in ("id", "status", "at")})
+                    totals[aid] += 1
             by_height = {}
             for alert in alerts:
                 height = alert["block_number"]
@@ -578,16 +609,13 @@ class Casework:
                     replay = self.collection.replay_in(db, watch_id, height, height)
                     by_height[height] = {e["id"]: e for e in replay["events"]}
                 event = by_height[height].get(alert["event_id"])
-                expected = db.execute("SELECT event_digest FROM case_alerts WHERE id=?", (alert["id"],)).fetchone()[0]
+                expected = alert.pop("event_digest")
                 if event is None or digest(event) != expected:
                     raise ValueError("A linked observation or witness changed. Case evidence is unavailable.")
                 alert["evidence"], alert["evidence_sha256"] = event, expected
-                alert["rule"] = _rule(db, alert["rule_id"])
-                alert["triage_total"] = db.execute("SELECT count(*) FROM case_triage WHERE alert_id=?",
-                                                   (alert["id"],)).fetchone()[0]
-                alert["triage"] = [dict(r) for r in reversed(db.execute(
-                    "SELECT id,status,at FROM case_triage WHERE alert_id=? ORDER BY id DESC LIMIT ?",
-                    (alert["id"], MAX_TRIAGE)).fetchall())]
+                alert["rule"] = rules[alert["rule_id"]].copy()
+                alert["triage_total"] = totals[alert["id"]]
+                alert["triage"] = list(histories[alert["id"]])
             case["alerts"] = alerts
             case["history_total"] = db.execute("SELECT count(*) FROM case_history WHERE case_id=?",
                                                (case_id,)).fetchone()[0]

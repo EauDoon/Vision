@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from store import DEMO_ADDRESS, TOKEN, VAULT, Store, digest, encode, now, sample_events
@@ -51,6 +52,43 @@ class WatchCaseTests(unittest.TestCase):
         self.assertEqual(len(inbox), 2)
         self.assertEqual(self.work.evaluate(self.watch)["created"], 0)
         self.assertEqual({r["direction"] for r in inbox}, {"in"})
+
+    def test_backfill_reads_pending_runs_and_skips_seen_gaps(self):
+        self.observe()
+        rule = self.rule()
+        with patch.object(self.collection, "replay_in", wraps=self.collection.replay_in) as replay:
+            self.assertEqual(self.work.evaluate(self.watch)["created"], 3)
+            self.assertEqual([call.args[-2:] for call in replay.call_args_list],
+                             [(FIXTURE_START, FIXTURE_START + 3), (FIXTURE_START + 4, FIXTURE_END)])
+            with self.store.db() as db:
+                db.executemany("DELETE FROM case_rule_blocks WHERE rule_id=? AND block_number=?",
+                               ((rule["id"], FIXTURE_START + i) for i in (0, 1, 6)))
+            replay.reset_mock()
+            self.assertEqual(self.work.evaluate(self.watch)["created"], 0)
+            self.assertEqual([call.args[-2:] for call in replay.call_args_list],
+                             [(FIXTURE_START, FIXTURE_START + 1), (FIXTURE_END - 1, FIXTURE_END - 1)])
+            self.assertEqual(self.work.pending_evaluations(), [])
+
+    def test_case_history_reads_are_scoped_and_bounded_per_alert(self):
+        self.observe()
+        for i in range(6):
+            self.rule(name=str(i))
+        self.work.evaluate(self.watch)
+        ids = [a["id"] for a in self.work.inbox(self.watch)]
+        case = self.work.open_many(self.watch, ids[1:], "Scope")["id"]
+        self.work.open_case(ids[0], "Other")
+        self.work.triage_many(self.watch, ids[::2], "reviewed")
+        with self.store.db() as db, patch.object(self.store, "db", return_value=db):
+            statements = []
+            db.set_trace_callback(statements.append)
+            alerts = self.work.export(case)["case"]["alerts"]
+            self.assertLess(len([q for q in statements if q.strip().startswith("SELECT")]), 30)
+        self.assertEqual([a["id"] for a in alerts], sorted(ids[1:]))
+        for alert in alerts:
+            expected = ["new", "reviewed"] if alert["id"] in ids[::2] else ["new"]
+            self.assertEqual([t["status"] for t in alert["triage"]], expected)
+            self.assertEqual(alert["rule_id"], alert["rule"]["id"])
+            self.assertNotIn("event_digest", alert)
 
     def test_recorded_events_can_be_evaluated_after_creating_or_reenabling_rule(self):
         self.observe()
