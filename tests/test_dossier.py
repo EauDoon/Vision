@@ -246,6 +246,43 @@ class Dossier(unittest.TestCase):
             self.assertEqual(sum(int(r["delta"]) for r in result["drivers"] if r["asset"] == line["asset"]),
                              int(line["delta"]))
 
+    def test_peer_shares_use_each_filtered_direction_and_keep_empty_windows_empty(self):
+        windows = ((1100001,1100003), (1100004,1100006))
+        with self.store.db() as db:
+            result = compare_windows(db, A, "synthetic", *windows, TOKEN, concentration=True)
+            shares = result["concentration"]
+            self.assertEqual(shares["before"][0]["direction"], "in")
+            self.assertEqual(shares["after"][0]["direction"], "out")
+            self.assertEqual([p["share"] for p in shares["after"][0]["peers"]], ["48/77", "29/77"])
+            scoped = compare_windows(db, A, "synthetic", *windows, TOKEN, peer=TREASURY, concentration=True)
+            self.assertEqual(scoped["concentration"]["before"], [])
+            self.assertEqual(scoped["concentration"]["after"][0]["peers"][0]["share"], "1")
+            with self.assertRaisesRegex(ValueError, "synthetic"):
+                compare_windows(db, A, "live", *windows, concentration=True)
+
+    def test_omissions_reconcile_each_asset_and_group_all_matching_transaction_legs(self):
+        from dossier import _concentration, _omit_transactions
+        windows = ((1100001,1100003), (1100004,1100006))
+        with self.store.db() as db:
+            result = compare_windows(db, A, "synthetic", *windows, omit_transactions=True)
+            self.assertEqual(len(result["omissions"]), 6)
+            first = result["omissions"][0]["effects"][0]
+            self.assertEqual((first["without"], first["reverses"]), ("875000000000000000", True))
+            with self.assertRaisesRegex(ValueError, "synthetic"):
+                compare_windows(db, A, "live", *windows, omit_transactions=True)
+        def leg(key, asset, direction, value):
+            return dict(tx_hash="combined", id=key, asset_id=asset, direction=direction,
+                        raw_amount=str(value), peer=None)
+        left = dict(events=[leg("a", "x", "in", 12), leg("b", "x", "out", 5),
+                            leg("c", "x", "self", 100), leg("d", "y", "out", 0)])
+        changes = [{"asset": "x", "delta": "-7"}, {"asset": "y", "delta": "0"}]
+        [row] = _omit_transactions(left, dict(events=[]), changes)
+        self.assertEqual(row["event_ids"], list("abcd"))
+        self.assertEqual([(e["without"], e["reverses"]) for e in row["effects"]], [("0", False), ("0", False)])
+        shares = _concentration(left)
+        self.assertEqual([row["total"] for row in shares], ["12", "5", "0"])
+        self.assertIsNone(shares[-1]["peers"][0]["share"])
+
     def test_peak_interval_uses_earliest_tie_with_sparse_and_empty_windows(self):
         with self.store.db() as db:
             windows = ((0,1100003), (1100004,2**53-1))
