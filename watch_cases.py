@@ -269,11 +269,16 @@ class Casework:
             db.execute("BEGIN")
             coverage = self.collection.overview_in(db, _id(watch_id))["coverage"]
             heights = [n for first, last in coverage["observed_ranges"] for n in range(first, last + 1)]
+            seen = {}
+            for record in db.execute("""
+                SELECT b.rule_id,b.block_number FROM case_rule_blocks b
+                JOIN case_rules r ON r.id=b.rule_id WHERE r.watch_id=?
+            """, (watch_id,)):
+                seen.setdefault(record["rule_id"], set()).add(record["block_number"])
             rules = []
             for row in db.execute("SELECT * FROM case_rules WHERE watch_id=? ORDER BY id", (watch_id,)):
-                seen = {b[0] for b in db.execute(
-                    "SELECT block_number FROM case_rule_blocks WHERE rule_id=?", (row["id"],))}
-                pending = [n for n in heights if n not in seen]
+                checked = seen.get(row["id"], ())
+                pending = [n for n in heights if n not in checked]
                 rules.append(dict(row, enabled=bool(row["enabled"]), pending_blocks=len(pending),
                                   pending_ranges=_ranges(pending)))
             return dict(watch_id=watch_id, coverage=coverage, rules=rules)
@@ -288,14 +293,20 @@ class Casework:
                 raise ValueError("Choose an observed event in this watch.")
             side = _direction(event, saved["address"])
             rules = []
-            for rule in db.execute("SELECT * FROM case_rules WHERE watch_id=? ORDER BY id", (watch_id,)):
-                reasons = _mismatches(rule, side, event)
-                checked = db.execute("SELECT 1 FROM case_rule_blocks WHERE rule_id=? AND block_number=?",
-                                     (rule["id"], event["block_number"])).fetchone()
-                alert = db.execute("SELECT id,status FROM case_alerts WHERE watch_id=? AND rule_id=? AND event_id=?",
-                                   (watch_id, rule["id"], event["id"])).fetchone()
+            # Keep unevaluated and paused rules even when no alert exists.
+            for rule in db.execute("""
+                SELECT r.*, b.rule_id AS checked, a.id AS alert_id, a.status AS alert_status
+                FROM case_rules r
+                LEFT JOIN case_rule_blocks b ON b.rule_id=r.id AND b.block_number=?
+                LEFT JOIN case_alerts a ON a.watch_id=r.watch_id AND a.rule_id=r.id AND a.event_id=?
+                WHERE r.watch_id=? ORDER BY r.id
+            """, (event["block_number"], event_id, watch_id)):
+                alert = None
+                if rule["alert_id"] is not None:
+                    alert = dict(id=rule["alert_id"], status=rule["alert_status"])
                 rules.append(dict(rule_id=rule["id"], name=rule["name"], enabled=bool(rule["enabled"]),
-                                  evaluated=bool(checked), reasons=reasons, alert=dict(alert) if alert else None))
+                                  evaluated=rule["checked"] is not None, reasons=_mismatches(rule, side, event),
+                                  alert=alert))
             return dict(watch_id=watch_id, event_id=event_id, rules=rules)
 
     def set_rule(self, rule_id, enabled):

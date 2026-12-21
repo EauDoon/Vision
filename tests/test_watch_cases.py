@@ -53,6 +53,40 @@ class WatchCaseTests(unittest.TestCase):
         self.assertEqual(self.work.evaluate(self.watch)["created"], 0)
         self.assertEqual({r["direction"] for r in inbox}, {"in"})
 
+    def test_dashboard_and_event_reads_are_bounded_and_scoped(self):
+        ids = [self.watch] + [self.collection.create_watch(str(n), "synthetic", DEMO_ADDRESS,
+                              FIXTURE_START, FIXTURE_END)["id"] for n in range(12)]
+        for i in range(12):
+            self.rule(name=str(i))
+        self.observe()
+        self.work.set_rule(1, False)
+        self.rule(name="Late")
+        self.rule(watch=ids[-2])
+        self.collection.run(ids[-2])
+        self.collection.set_archived(ids[-2], True)
+        expected = [self.collection.overview(w) for w in ids]
+
+        def measured(fn, *args):
+            with self.store.db() as db, patch.object(self.store, "db", return_value=db):
+                queries = []
+                db.set_trace_callback(queries.append)
+                result = fn(*args)
+                return result, sum(sql.strip().startswith("SELECT") for sql in queries)
+
+        watches, reads = measured(self.collection.watches)
+        self.assertEqual(watches, expected)
+        self.assertLessEqual(reads, 2)
+        coverage, reads = measured(self.work.rule_coverage, self.watch)
+        self.assertEqual([r["pending_blocks"] for r in coverage["rules"]], [0] * 12 + [8])
+        self.assertLessEqual(reads, 4)
+        detail, reads = measured(self.work.explain_event, self.watch, "fixture:eth:1")
+        self.assertLessEqual(reads, 6)
+        self.assertFalse(detail["rules"][0]["enabled"])
+        self.assertEqual(detail["rules"][0]["alert"]["status"], "new")
+        self.assertFalse(detail["rules"][-1]["evaluated"])
+        self.assertIsNone(detail["rules"][-1]["alert"])
+        self.assertEqual(len(self.work.explain_event(ids[-2], "fixture:eth:1")["rules"]), 1)
+
     def test_backfill_reads_pending_runs_and_skips_seen_gaps(self):
         self.observe()
         rule = self.rule()

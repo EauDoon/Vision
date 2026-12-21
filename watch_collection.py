@@ -1,5 +1,6 @@
 """Durable, bounded local watch queue. All source reads precede the SQLite commit."""
 import hashlib
+from itertools import groupby
 import time
 import threading
 
@@ -140,6 +141,10 @@ class Collection:
     def _coverage(db, watch, first, last):
         rows = db.execute("SELECT height,event_count FROM watch_blocks WHERE watch_id=? "
                           "AND height BETWEEN ? AND ? ORDER BY height", (watch["id"], first, last))
+        return Collection._summarize(watch, first, last, rows)
+
+    @staticmethod
+    def _summarize(watch, first, last, rows):
         counts = {r["height"]: r["event_count"] for r in rows}
         return dict(requested_blocks=last-first+1, observed_blocks=len(counts), event_count=sum(counts.values()),
                     observed_ranges=_ranges(counts), empty_ranges=_ranges(h for h, n in counts.items() if n == 0),
@@ -160,7 +165,24 @@ class Collection:
     def watches(self):
         with self.store.db() as db:
             db.execute("BEGIN")
-            return [self._overview(db, dict(w)) for w in db.execute("SELECT * FROM watch_scopes ORDER BY id")]
+            # Stream the ordered observations once, including archived scopes.
+            # Never read a separate block list per watch during a dashboard refresh.
+            rows = db.execute("""
+                SELECT b.watch_id,b.height,b.event_count FROM watch_blocks b
+                JOIN watch_scopes w ON w.id=b.watch_id AND b.height BETWEEN w.start AND w.end
+                ORDER BY b.watch_id,b.height
+            """)
+            groups = groupby(rows, key=lambda row: row["watch_id"])
+            group = next(groups, None)
+            watches = []
+            for watch in db.execute("SELECT * FROM watch_scopes ORDER BY id"):
+                observed = group and group[0] == watch["id"]
+                blocks = group[1] if observed else ()
+                coverage = self._summarize(watch, watch["start"], watch["end"], blocks)
+                watches.append(dict(watch, archived=bool(watch["archived"]), coverage=coverage))
+                if observed:
+                    group = next(groups, None)
+            return watches
 
     def schedule(self, watch_id, interval_seconds):
         if type(interval_seconds) is not int or (interval_seconds != 0 and not 60 <= interval_seconds <= 86400):
