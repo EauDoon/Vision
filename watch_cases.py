@@ -512,18 +512,26 @@ class Casework:
         _history(db, case_id, "attached", alert_id=alert_id)
 
     def attach(self, case_id, alert_id):
+        return self.attach_many(case_id, [alert_id])
+
+    def attach_many(self, case_id, alert_ids):
+        """Validate the whole selection before linking, with safe retries to the same case."""
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            case, alert = _case(db, case_id), _alert(db, alert_id)
-            if alert["case_id"] == case_id:
+            case = _case(db, case_id)
+            selected = self._selection(db, case["watch_id"], alert_ids)
+            pending = [row for row in selected if row["case_id"] != case_id]
+            if not pending:
                 return case
             if case["status"] != "open":
                 raise ValueError("Reopen the case before attaching evidence.")
-            if case["watch_id"] != alert["watch_id"] or alert["case_id"] is not None:
+            if any(row["case_id"] is not None for row in pending):
                 raise ValueError("Choose an unattached alert from this watch.")
-            if db.execute("SELECT count(*) FROM case_links WHERE case_id=?", (case_id,)).fetchone()[0] >= MAX_LINKS:
+            used = db.execute("SELECT count(*) FROM case_links WHERE case_id=?", (case_id,)).fetchone()[0]
+            if used + len(pending) > MAX_LINKS:
                 raise ValueError(f"A case can contain at most {MAX_LINKS} alerts.")
-            self._link(db, case_id, alert_id)
+            for row in pending:
+                self._link(db, case_id, row["id"])
             return case
 
     def note(self, case_id, text):

@@ -81,6 +81,7 @@
           <label>Selected alert status<select id="group-state"><option value="reviewed">Reviewed</option><option value="dismissed">Dismissed</option><option value="new">New</option></select></label>
           <button id="group-triage" type="button" disabled>Update selected alerts</button>
         </div>
+        <button id="group-attach" type="button" hidden disabled>Attach selection to open case</button>
         <form id="group-case" class="fields">
           <label>Case title for selected alerts<input id="group-title" required maxlength="120"></label>
           <button id="group-open" type="submit" disabled>Open case from selection</button>
@@ -101,7 +102,7 @@
         <details><summary>Compare two case exports offline</summary>
         <p>Save the two packets under different names. From the Vision checkout, run <code>python3 compare_cases.py earlier.json later.json</code> to inspect coverage, new attachments and review history. Add <code>--format html -o review.html</code> to save a printable report under a new filename.</p></details>
         <ul id="evidence" class="records"></ul>
-        <form id="note-form" class="row"><label>Case note<textarea id="case-note" required maxlength="500" rows="2"></textarea></label><button type="submit">Add note</button></form>
+        <form id="note-form" class="row"><label>Case note<textarea id="case-note" required maxlength="500" rows="2"></textarea></label><button type="submit">Add note</button><small>Drafts stay with each case until you reload or leave this page.</small></form>
         <h3>Case history</h3><ol id="history"></ol>
         <button id="case-state" type="button"></button></article>
       </section>
