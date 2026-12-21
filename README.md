@@ -48,6 +48,10 @@ For the fictional sample, add `--drivers` to see how each counterparty contribut
 
 Use `--peak-blocks 2` to locate the busiest two consecutive blocks in each fictional window. Results include event IDs in the earlier and later intervals, in that order. Ties use the earliest start. A window without matches has no peak. The width must fit both windows. Both options respect the address, peer and asset filters.
 
+For a fictional comparison, add `--gross-flows` to separate incoming, outgoing and self-transfers for each asset. Each direction shows both raw totals and the later total minus the earlier one. Equal opposing movements can leave a zero net even when both are large.
+
+Add `--quiet-blocks` to find the longest stretch without a matching fictional transfer in each window. The result includes both endpoints, the total number of quiet blocks and the number of distinct quiet stretches. The first stretch wins a tie. A fully occupied window has no quiet stretch. Both options respect the peer and asset filters, so a gap only describes the selected records.
+
 The command opens the selected index read-only. Choose `--dataset live` for locally saved observations. If either range has unscanned heights, the report lists the gaps, withholds both comparisons and exits 1. No provider is contacted. Add `--peer 0x2222222222222222222222222222222222222222` to compare the sample Treasury alone. Address coverage still applies to the original address. Add `--per-block` to compare windows of different lengths. Each asset keeps its totals and gains an exact net rate for each interval and the later rate minus the earlier rate. Rates divide by every block in the inclusive interval, including blocks without matches. A value like `1750000000000000000/3` is an exact fraction of raw units per block.
 
 ## Inspect the bundled Vault receipts offline

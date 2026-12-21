@@ -273,6 +273,35 @@ def _drivers(left, right):
     return sorted(rows, key=lambda r: (r["asset"], -abs(int(r["delta"])), r["peer"] or ""))
 
 
+def _gross_flows(left, right):
+    """Compare raw activity even where equally large opposing flows cancel."""
+    before, after = ({a["asset"]: a for a in p["assets"]} for p in (left, right))
+    rows = []
+    for asset in sorted(before.keys() | after.keys()):
+        row = {"asset": asset}
+        for direction in ("in", "out", "self"):
+            key = "raw_" + direction
+            a = before.get(asset, {}).get(key, "0")
+            b = after.get(asset, {}).get(key, "0")
+            row[key] = dict(before=a, after=b, delta=str(int(b) - int(a)))
+        rows.append(row)
+    return rows
+
+
+def _quiet_blocks(packet):
+    """Find runs without a matching event, without expanding sparse windows."""
+    blocks = (event["block_number"] for event in packet["events"])
+    intervals = coverage(((n, n) for n in blocks), packet["start"], packet["end"])
+    longest = None
+    total = 0
+    for first, last in intervals:
+        length = last - first + 1
+        total += length
+        if longest is None or length > longest["blocks"]:
+            longest = dict(start=first, end=last, blocks=length)
+    return dict(total=total, intervals=len(intervals), longest=longest)
+
+
 def _peak(packet, width):
     """Find the earliest densest interval without materializing empty heights."""
     events = packet["events"]
@@ -291,7 +320,7 @@ def _peak(packet, width):
 
 
 def compare_windows(db, address, dataset, before, after, asset=None, *, peer=None, per_block=False,
-                    drivers=False, peak_blocks=None):
+                    drivers=False, peak_blocks=None, gross_flows=False, quiet_blocks=False):
     """Read both windows in one transaction. Only compare covered observations."""
     def scope(bounds):
         return parse_scope({"address": [address], "dataset": [dataset], "start": [str(bounds[0])],
@@ -300,8 +329,8 @@ def compare_windows(db, address, dataset, before, after, asset=None, *, peer=Non
     first, second = scope(before), scope(after)
     if first[3] >= second[2]:
         raise ValueError("Choose ordered, nonoverlapping block windows.")
-    if (drivers or peak_blocks is not None) and dataset != "synthetic":
-        raise ValueError("Choose the synthetic dataset for drivers or peak intervals.")
+    if (drivers or peak_blocks is not None or gross_flows or quiet_blocks) and dataset != "synthetic":
+        raise ValueError("Choose the synthetic dataset for drivers, gross flows, peak or quiet intervals.")
     if peak_blocks is not None and (type(peak_blocks) is not int or peak_blocks < 1 or
                                     any(peak_blocks > s[3] - s[2] + 1 for s in (first, second))):
         raise ValueError("Choose a positive peak width that fits inside both windows.")
@@ -349,6 +378,10 @@ def compare_windows(db, address, dataset, before, after, asset=None, *, peer=Non
         changes.append(dict(asset=key[0], peer=key[1], change=change,
                             before_net=str(earlier[key]) if key in earlier else None,
                             after_net=str(later[key]) if key in later else None))
+    if gross_flows:
+        report["gross_flows"] = _gross_flows(left, right)
+    if quiet_blocks:
+        report["quiet_blocks"] = dict(before=_quiet_blocks(left), after=_quiet_blocks(right))
     if drivers:
         report["drivers"] = _drivers(left, right)
     if peak_blocks is not None:
@@ -376,13 +409,16 @@ def main(argv=None):
     parser.add_argument("--per-block", action="store_true", help="Add exact net raw units per inclusive block")
     parser.add_argument("--drivers", action="store_true", help="Attribute each synthetic net change by peer")
     parser.add_argument("--peak-blocks", type=int, metavar="N", help="Find the busiest N blocks in each synthetic window")
+    parser.add_argument("--gross-flows", action="store_true", help="Compare synthetic inflows, outflows and self transfers by asset")
+    parser.add_argument("--quiet-blocks", action="store_true", help="Locate synthetic intervals without matching transfers")
     args = parser.parse_args(argv)
     try:
         with closing(sqlite3.connect(args.db.absolute().as_uri() + "?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
             report = compare_windows(db, args.address, args.dataset, args.before, args.after, args.asset,
                                      peer=args.peer, per_block=args.per_block,
-                                     drivers=args.drivers, peak_blocks=args.peak_blocks)
+                                     drivers=args.drivers, peak_blocks=args.peak_blocks,
+                                     gross_flows=args.gross_flows, quiet_blocks=args.quiet_blocks)
     except (ValueError, OSError, sqlite3.Error) as exc:
         parser.error(str(exc))
     print(json.dumps(report, indent=2))
