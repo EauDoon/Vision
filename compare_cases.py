@@ -7,7 +7,7 @@ import unicodedata
 
 from file_output import write_new
 from watch_cases import read_packet
-from watch_compare import compare, compare_impact
+from watch_compare import compare, compare_branches, compare_impact, compare_series
 
 
 LABELS = {
@@ -182,23 +182,46 @@ def main(argv=None):
     parser.add_argument("--format", choices=("text", "json", "html"), default="text",
                         help="Text summary, machine-readable differences, or self-contained HTML")
     parser.add_argument("-o", "--output", metavar="NEW_FILE", help="Save the report to a new file")
-    parser.add_argument("--impact", action="store_true", help="Include net changes by asset and event review queue changes")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--impact", action="store_true", help="Include net changes by asset and event review queue changes")
+    mode.add_argument("--then", action="append", metavar="FILE", help="Compare another export in order (JSON, up to six)")
+    mode.add_argument("--base", action="append", metavar="FILE", help="Compare triage on both copies against a baseline (JSON)")
     args = parser.parse_args(argv)
+    if (args.then or args.base is not None) and args.format != "json":
+        parser.error("Use --format json with --then or --base.")
+    inputs = [("Left input", args.left), ("Right input", args.right)]
+    if args.then:
+        if len(args.then) > 6:
+            parser.error("Choose up to six additional exports.")
+        inputs.extend((f"Input {i}", path) for i, path in enumerate(args.then, 3))
+    if args.base is not None:
+        if len(args.base) != 1:
+            parser.error("Choose one baseline.")
+        inputs.insert(0, ("Baseline input", args.base[0]))
     packets = []
-    for side, path in (("Left", args.left), ("Right", args.right)):
+    for side, path in inputs:
         try:
             packets.append(read_packet(path))
         except (OSError, ValueError, RecursionError):
-            parser.exit(1, f"{side} input failed verification. Check the local file, scope and evidence.\n")
+            parser.exit(1, f"{side} failed verification. Check the local file, scope and evidence.\n")
     try:
-        result = compare_impact(*packets) if args.impact else compare(*packets)
+        if args.then:
+            result = compare_series(packets)
+        elif args.base is not None:
+            result = compare_branches(*packets)
+        else:
+            result = compare_impact(*packets) if args.impact else compare(*packets)
         if args.format == "json":
             rendered = json.dumps(result, ensure_ascii=True, indent=2, allow_nan=False) + "\n"
         elif args.format == "html":
             rendered = render_html(result)
         else:
             rendered = render_text(result)
-    except (ValueError, RecursionError):
+    except ValueError as exc:
+        if args.base is not None:
+            parser.exit(1, f"Unable to compare branches. {exc}\n")
+        parser.exit(1, "Unable to compare the verified packets.\n")
+    except RecursionError:
         parser.exit(1, "Unable to compare the verified packets.\n")
     if args.output is None:
         sys.stdout.write(rendered)
