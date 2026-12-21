@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Read related case histories together and measure time to first alert decisions from saved exports.
+
 Explain net changes by counterparty and find the busiest consecutive blocks in each fictional address window.
 
 Recover an earlier fictional sender snapshot from the latest history and follow open questions across all corrections.

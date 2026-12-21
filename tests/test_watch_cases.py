@@ -401,7 +401,17 @@ class WatchCaseTests(unittest.TestCase):
         tasks = json.loads(run("triage", paths[1]).stdout)["follow_up"]
         self.assertEqual([t["reasons"] for t in tasks], [["mixed decisions"], ["unreviewed"]])
         self.assertEqual([r["alert_id"] for r in tasks[0]["decisions"]], ids)
-        for mode, other in [("flows", paths[0]), ("timeline", paths[1])]:
+        history = json.loads(run("timeline", paths[1]).stdout)
+        self.assertEqual(history["schema"], "vision/watch-set-timeline@1")
+        self.assertEqual([s["case_id"] for s in history["sources"]], case_ids)
+        entries = history["entries"]
+        self.assertEqual(len(entries), 12)
+        self.assertEqual([r["case_id"] for r in entries if r.get("action") == "opened"], case_ids)
+        self.assertEqual(entries, sorted(entries, key=lambda r: (r["at"], r["stream"], r["id"])))
+        response = json.loads(run("response", paths[1]).stdout)
+        self.assertEqual(response["pending_first_decision"], 2)
+        self.assertEqual({r["alert_id"] for r in response["alerts"] if r["seconds"] is not None}, set(ids))
+        for mode, other in [("flows", paths[0]), ("timeline", paths[0]), ("response", paths[0])]:
             refused = run(mode, other)
             self.assertNotEqual(refused.returncode, 0)
             self.assertEqual(refused.stdout, "")
@@ -411,6 +421,26 @@ class WatchCaseTests(unittest.TestCase):
         self.assertEqual(stale.returncode, 1)
         self.assertEqual(stale.stdout, "")
         self.assertIn("matching coverage", stale.stderr)
+        for mode in ("timeline", "response"):
+            result = run(mode, paths[1])
+            self.assertEqual((result.returncode, result.stdout), (1, ""))
+            self.assertIn("matching coverage", result.stderr)
+
+    def test_first_response_preserves_reopen_and_refuses_reversed_clock(self):
+        from watch_cases import _response_times
+        def row(ident, times):
+            triage = [dict(status=status, at=stamp) for status, stamp in zip(("new", "dismissed", "new"), times)]
+            return dict(id=ident, case_id=1, rule_name="Test", triage=triage, status=triage[-1]["status"])
+        start, end = "2026-12-15T23:59:50Z", "2026-12-16T00:00:10+00:00"
+        pending = row(3, [start])
+        self.assertIsNone(_response_times([pending])["longest_seconds"])
+        report = _response_times([pending, row(2, [start, start]), row(1, [start, end, end])])
+        self.assertEqual([r["seconds"] for r in report["alerts"]], [20, 0, None])
+        self.assertEqual(report["alerts"][0]["current"], "new")
+        self.assertEqual(report["pending_first_decision"], 1)
+        self.assertEqual(report["longest_seconds"], 20)
+        with self.assertRaisesRegex(ValueError, "precedes"):
+            _response_times([pending, row(4, [end, start])])
 
     def test_offline_reports_count_each_event_once_and_keep_each_decision(self):
         self.rule()
