@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Find the shortest block interval covering a chosen share of fictional volume and compare net changes at every possible split between adjacent windows.
+
 Trace changes between consecutive saved case exports and identify differing triage decisions on two copies of an earlier case.
 
 Reconstruct alert wait times at a shift cutoff and identify events shared or covered exclusively by each rule in saved cases.

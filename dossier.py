@@ -358,9 +358,59 @@ def _peak(packet, width):
                 event_ids=[e["id"] for e in events[offset:offset+best]])
 
 
+def _volume_spans(packet, percent):
+    """Shortest complete block interval reaching the requested share, earliest on ties."""
+    groups = defaultdict(Counter)
+    for event in packet["events"]:
+        key = event["asset_id"], event["direction"]
+        groups[key][event["block_number"]] += int(event["raw_amount"])
+    rows = []
+    for (asset, direction), amounts in sorted(groups.items()):
+        total = sum(amounts.values())
+        blocks = sorted(amounts)
+        start = running = 0
+        best = None
+        # Only occupied heights can improve either end of a positive-volume interval.
+        for end in blocks:
+            running += amounts[end]
+            while total and 100 * running >= percent * total:
+                first = blocks[start]
+                width = end - first + 1
+                if best is None or width < best["blocks"]:
+                    best = dict(start=first, end=end, blocks=width, raw=str(running),
+                                share=str(Fraction(running, total)))
+                running -= amounts[first]
+                start += 1
+        rows.append(dict(asset=asset, direction=direction, total=str(total), span=best))
+    return rows
+
+
+def _split_sweep(left, right):
+    """Move the final block of the first window without enumerating empty heights."""
+    groups = defaultdict(Counter)
+    for packet in (left, right):
+        for event in packet["events"]:
+            sign = {"in": 1, "out": -1, "self": 0}[event["direction"]]
+            groups[event["asset_id"]][event["block_number"]] += sign * int(event["raw_amount"])
+    rows = []
+    for asset, amounts in sorted(groups.items()):
+        start, end = left["start"], right["end"]
+        total, prefix = sum(amounts.values()), 0
+        boundaries = sorted({start, end} | {h for h, value in amounts.items() if value})
+        ranges = []
+        counts = {"positive": 0, "negative": 0, "zero": 0}
+        for first, stop in zip(boundaries, boundaries[1:]):
+            prefix += amounts[first]
+            delta = total - 2 * prefix
+            counts["positive" if delta > 0 else "negative" if delta < 0 else "zero"] += stop - first
+            ranges.append(dict(first=first, last=stop - 1, delta=str(delta)))
+        rows.append(dict(asset=asset, counts=counts, ranges=ranges))
+    return rows
+
+
 def compare_windows(db, address, dataset, before, after, asset=None, *, peer=None, per_block=False,
                     drivers=False, peak_blocks=None, gross_flows=False, quiet_blocks=False,
-                    concentration=False, omit_transactions=False):
+                    concentration=False, omit_transactions=False, volume_span=None, split_sweep=False):
     """Read both windows in one transaction. Only compare covered observations."""
     def scope(bounds):
         return parse_scope({"address": [address], "dataset": [dataset], "start": [str(bounds[0])],
@@ -370,8 +420,12 @@ def compare_windows(db, address, dataset, before, after, asset=None, *, peer=Non
     if first[3] >= second[2]:
         raise ValueError("Choose ordered, nonoverlapping block windows.")
     if (drivers or peak_blocks is not None or gross_flows or quiet_blocks or concentration
-            or omit_transactions) and dataset != "synthetic":
+            or omit_transactions or volume_span is not None or split_sweep) and dataset != "synthetic":
         raise ValueError("Choose the synthetic dataset for these extended window reports.")
+    if split_sweep and first[3] + 1 != second[2]:
+        raise ValueError("Split analysis requires adjacent windows without a gap.")
+    if volume_span is not None and (type(volume_span) is not int or not 1 <= volume_span <= 100):
+        raise ValueError("Choose an integer volume percentage from 1 to 100.")
     if peak_blocks is not None and (type(peak_blocks) is not int or peak_blocks < 1 or
                                     any(peak_blocks > s[3] - s[2] + 1 for s in (first, second))):
         raise ValueError("Choose a positive peak width that fits inside both windows.")
@@ -421,6 +475,11 @@ def compare_windows(db, address, dataset, before, after, asset=None, *, peer=Non
                             after_net=str(later[key]) if key in later else None))
     if gross_flows:
         report["gross_flows"] = _gross_flows(left, right)
+    if volume_span is not None:
+        report["volume_spans"] = dict(percent=volume_span, before=_volume_spans(left, volume_span),
+                                      after=_volume_spans(right, volume_span))
+    if split_sweep:
+        report["split_sweep"] = _split_sweep(left, right)
     if concentration:
         report["concentration"] = dict(before=_concentration(left), after=_concentration(right))
     if omit_transactions:
@@ -459,6 +518,10 @@ def main(argv=None):
     parser.add_argument("--concentration", action="store_true", help="Rank synthetic peer shares by asset and direction")
     parser.add_argument("--omit-transactions", action="store_true",
                         help="Recompute synthetic raw deltas with each transaction omitted in turn")
+    parser.add_argument("--volume-span", type=int, metavar="PERCENT",
+                        help="Find the shortest block span containing this share of each synthetic flow")
+    parser.add_argument("--split-sweep", action="store_true",
+                        help="Compare raw deltas at every possible split of adjacent synthetic windows")
     args = parser.parse_args(argv)
     try:
         with closing(sqlite3.connect(args.db.absolute().as_uri() + "?mode=ro", uri=True)) as db:
@@ -467,7 +530,8 @@ def main(argv=None):
                                      peer=args.peer, per_block=args.per_block,
                                      drivers=args.drivers, peak_blocks=args.peak_blocks,
                                      gross_flows=args.gross_flows, quiet_blocks=args.quiet_blocks,
-                                     concentration=args.concentration, omit_transactions=args.omit_transactions)
+                                     concentration=args.concentration, omit_transactions=args.omit_transactions,
+                                     volume_span=args.volume_span, split_sweep=args.split_sweep)
     except (ValueError, OSError, sqlite3.Error) as exc:
         parser.error(str(exc))
     print(json.dumps(report, indent=2))

@@ -58,6 +58,10 @@ Use `--concentration` on the fictional sample to rank counterparties by their sh
 
 Add `--omit-transactions` to find comparisons that depend on one fictional transaction. Each row removes all matching events from one transaction and recomputes the later net minus the earlier net for each affected asset. A reversal requires opposite signs. Reaching zero does not count. The index stays unchanged.
 
+Use `--volume-span 70` to find the shortest consecutive span containing at least 70% of each asset's raw volume in each direction. Select any whole percentage from 1 to 100. All events within a block stay together. The earliest span wins a tie and a zero total yields a null span.
+
+With adjacent windows, add `--split-sweep` to see whether moving the dividing line changes the sign of the net difference. Each inclusive range gives possible final block heights of the earlier window and the resulting later net minus earlier net. Counts include splits at empty blocks. Both tools operate only on the selected fictional transfers.
+
 ## Inspect the bundled Vault receipts offline
 
 Use `python3 transfer_review.py --flows` to total raw transfers by contract and counterparty across the three saved blocks. Each address includes the block, transaction and log references. A verified empty block is listed separately. An unavailable or mismatched observation prevents a combined total.
