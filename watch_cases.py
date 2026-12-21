@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime
+from itertools import combinations
 import json
 import re
 
@@ -1053,7 +1054,53 @@ def _fixture_report(mode, watch, coverage, alerts, fixture):
                 assets=assets)
 
 
-def _case_report(packets, mode):
+def _backlog(alerts, as_of):
+    """Replay triage in recorded order through the inclusive cutoff."""
+    _timestamp(as_of)
+    cutoff = datetime.fromisoformat(as_of.replace("Z", "+00:00"))
+    pending = []
+    counts = {state: 0 for state in INBOX_STATES}
+    for alert in alerts:
+        previous = latest = None
+        for entry in alert["triage"]:
+            when = datetime.fromisoformat(entry["at"].replace("Z", "+00:00"))
+            _require(previous is None or previous <= when, "Alert clock moves backwards in triage history.")
+            previous = when
+            if when <= cutoff:
+                latest = entry
+                since = when
+        if latest is None:
+            continue
+        counts[latest["status"]] += 1
+        if latest["status"] == "new":
+            pending.append(dict(case_id=alert["case_id"], alert_id=alert["id"], rule_name=alert["rule_name"],
+                                event_id=alert["event_id"], pending_since=latest["at"],
+                                reopened=latest != alert["triage"][0], seconds=int((cutoff - since).total_seconds())))
+    pending.sort(key=lambda r: (-r["seconds"], r["case_id"], r["alert_id"]))
+    return dict(scope="Triage of currently linked alerts at the cutoff. Case membership is not reconstructed.",
+                as_of=as_of, counts=counts, not_yet_created=len(alerts) - sum(counts.values()), pending=pending)
+
+
+def _rule_overlap(alerts):
+    """Measure overlap of the observed event sets without inferring rule equivalence."""
+    by_rule, names, owners = {}, {}, {}
+    for alert in alerts:
+        rule, event = alert["rule_id"], alert["event_id"]
+        names[rule] = alert["rule_name"]
+        by_rule.setdefault(rule, set()).add(event)
+        owners.setdefault(event, set()).add(rule)
+    rules = [dict(rule_id=key, rule_name=names[key], event_count=len(by_rule[key]),
+                  exclusive=sorted(e for e in by_rule[key] if len(owners[e]) == 1)) for key in sorted(by_rule)]
+    pairs = []
+    for left, right in combinations(sorted(by_rule), 2):
+        shared = by_rule[left] & by_rule[right]
+        if shared:
+            pairs.append(dict(rule_ids=[left, right], shared=sorted(shared)))
+    return dict(scope="Linked events including dismissed alerts. Overlap cannot establish rule equivalence.",
+                event_count=len(owners), alert_count=len(alerts), rules=rules, pairs=pairs)
+
+
+def _case_report(packets, mode, as_of=None):
     """Combine verified exports only when the watch and observation scope agree."""
     ordered = sorted(packets, key=lambda p: p["case"]["id"])
     cases = [packet["case"] for packet in ordered]
@@ -1075,6 +1122,10 @@ def _case_report(packets, mode):
         report = _timeline(*cases)
     elif mode == "response":
         report = _response_times(alerts)
+    elif mode == "backlog":
+        report = _backlog(alerts, as_of)
+    elif mode == "rule-overlap":
+        report = _rule_overlap(alerts)
     else:
         report = {"triage": _triage_queue, "counterparties": _counterparties, "rework": _rework}[mode](alerts)
     sources = [{"case_id": p["case"]["id"], "packet_sha256": p["sha256"],
@@ -1089,9 +1140,12 @@ def main(argv=None):
     parser.add_argument("--with-case", action="append", default=[], metavar="FILE",
                         help="Include another case from the same watch and coverage (up to three).")
     parser.add_argument("--report", choices=("flows", "timeline", "response", "triage", "counterparties", "rework",
-                                            "fixture-context", "fixture-funding"),
-                        help="Show flows, peers, history, first response times, decisions or fictional coverage and funding.")
+                                            "fixture-context", "fixture-funding", "backlog", "rule-overlap"),
+                        help="Review flows, peers, triage, rule overlap or fictional coverage and funding.")
+    parser.add_argument("--as-of", metavar="UTC", help="Inclusive backlog cutoff, e.g. 2026-12-16T00:00:00Z.")
     args = parser.parse_args(argv)
+    if (args.report == "backlog") != (args.as_of is not None):
+        parser.error("Use --as-of with --report backlog only. Both are required together.")
     if args.with_case and (len(args.with_case) > 3 or args.report is None):
         parser.error("Choose a report and up to three additional cases.")
     try:
@@ -1099,9 +1153,9 @@ def main(argv=None):
         others = [read_packet(path) for path in args.with_case]
     except (OSError, ValueError, RecursionError):
         parser.exit(1, "Case verification failed. Check the file, packet checksum and internal evidence.\n")
-    if others or args.report in ("triage", "counterparties", "rework", "response", "fixture-context", "fixture-funding"):
+    if others or args.report not in (None, "flows", "timeline"):
         try:
-            result = _case_report([packet, *others], args.report)
+            result = _case_report([packet, *others], args.report, args.as_of)
         except ValueError as exc:
             parser.exit(1, f"Cannot combine case evidence. {exc}\n")
         print(json.dumps(result, indent=2))

@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Reconstruct alert wait times at a shift cutoff and identify events shared or covered exclusively by each rule in saved cases.
+
 Rank fictional flows by counterparty share and test how omitting each transaction changes an address comparison.
 
 Read related case histories together and measure time to first alert decisions from saved exports.
