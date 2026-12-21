@@ -54,6 +54,10 @@ Add `--quiet-blocks` to find the longest stretch without a matching fictional tr
 
 The command opens the selected index read-only. Choose `--dataset live` for locally saved observations. If either range has unscanned heights, the report lists the gaps, withholds both comparisons and exits 1. No provider is contacted. Add `--peer 0x2222222222222222222222222222222222222222` to compare the sample Treasury alone. Address coverage still applies to the original address. Add `--per-block` to compare windows of different lengths. Each asset keeps its totals and gains an exact net rate for each interval and the later rate minus the earlier rate. Rates divide by every block in the inclusive interval, including blocks without matches. A value like `1750000000000000000/3` is an exact fraction of raw units per block.
 
+Use `--concentration` on the fictional sample to rank counterparties by their share of incoming or outgoing raw units in each window. The denominator is the filtered total for that asset and direction. Self-transfers are excluded. A null peer means a missing recipient and a null share means the total is zero.
+
+Add `--omit-transactions` to find comparisons that depend on one fictional transaction. Each row removes all matching events from one transaction and recomputes the later net minus the earlier net for each affected asset. A reversal requires opposite signs. Reaching zero does not count. The index stays unchanged.
+
 ## Inspect the bundled Vault receipts offline
 
 Use `python3 transfer_review.py --flows` to total raw transfers by contract and counterparty across the three saved blocks. Each address includes the block, transaction and log references. A verified empty block is listed separately. An unavailable or mismatched observation prevents a combined total.

@@ -288,6 +288,45 @@ def _gross_flows(left, right):
     return rows
 
 
+def _concentration(packet):
+    """Rank peers by their share of a single asset in one direction."""
+    amounts = defaultdict(Counter)
+    for event in packet["events"]:
+        if event["direction"] != "self":
+            amounts[event["asset_id"], event["direction"]][event["peer"]] += int(event["raw_amount"])
+    rows = []
+    for (asset, direction), totals in sorted(amounts.items()):
+        total = sum(totals.values())
+        ranked = sorted(totals.items(), key=lambda item: (-item[1], item[0] or ""))
+        peers = [dict(peer=peer, raw=str(value), share=str(Fraction(value, total)) if total else None)
+                 for peer, value in ranked]
+        rows.append(dict(asset=asset, direction=direction, total=str(total), peers=peers))
+    return rows
+
+
+def _omit_transactions(left, right, changes):
+    """Remove all selected legs of one transaction together from the net comparison."""
+    deltas = {row["asset"]: int(row["delta"]) for row in changes}
+    contributions = defaultdict(Counter)
+    ids = defaultdict(list)
+    for packet, sign in ((left, -1), (right, 1)):
+        for event in packet["events"]:
+            tx, asset = event["tx_hash"], event["asset_id"]
+            direction = {"in": 1, "out": -1, "self": 0}[event["direction"]]
+            contributions[tx][asset] += sign * direction * int(event["raw_amount"])
+            ids[tx].append(event["id"])
+    rows = []
+    for tx, totals in contributions.items():
+        effects = []
+        for asset, contribution in sorted(totals.items()):
+            original = deltas[asset]
+            revised = original - contribution
+            effects.append(dict(asset=asset, delta=str(original), without=str(revised),
+                                reverses=original * revised < 0))
+        rows.append(dict(tx_hash=tx, event_ids=ids[tx], effects=effects))
+    return rows
+
+
 def _quiet_blocks(packet):
     """Find runs without a matching event, without expanding sparse windows."""
     blocks = (event["block_number"] for event in packet["events"])
@@ -320,7 +359,8 @@ def _peak(packet, width):
 
 
 def compare_windows(db, address, dataset, before, after, asset=None, *, peer=None, per_block=False,
-                    drivers=False, peak_blocks=None, gross_flows=False, quiet_blocks=False):
+                    drivers=False, peak_blocks=None, gross_flows=False, quiet_blocks=False,
+                    concentration=False, omit_transactions=False):
     """Read both windows in one transaction. Only compare covered observations."""
     def scope(bounds):
         return parse_scope({"address": [address], "dataset": [dataset], "start": [str(bounds[0])],
@@ -329,8 +369,9 @@ def compare_windows(db, address, dataset, before, after, asset=None, *, peer=Non
     first, second = scope(before), scope(after)
     if first[3] >= second[2]:
         raise ValueError("Choose ordered, nonoverlapping block windows.")
-    if (drivers or peak_blocks is not None or gross_flows or quiet_blocks) and dataset != "synthetic":
-        raise ValueError("Choose the synthetic dataset for drivers, gross flows, peak or quiet intervals.")
+    if (drivers or peak_blocks is not None or gross_flows or quiet_blocks or concentration
+            or omit_transactions) and dataset != "synthetic":
+        raise ValueError("Choose the synthetic dataset for these extended window reports.")
     if peak_blocks is not None and (type(peak_blocks) is not int or peak_blocks < 1 or
                                     any(peak_blocks > s[3] - s[2] + 1 for s in (first, second))):
         raise ValueError("Choose a positive peak width that fits inside both windows.")
@@ -380,6 +421,10 @@ def compare_windows(db, address, dataset, before, after, asset=None, *, peer=Non
                             after_net=str(later[key]) if key in later else None))
     if gross_flows:
         report["gross_flows"] = _gross_flows(left, right)
+    if concentration:
+        report["concentration"] = dict(before=_concentration(left), after=_concentration(right))
+    if omit_transactions:
+        report["omissions"] = _omit_transactions(left, right, report["asset_changes"])
     if quiet_blocks:
         report["quiet_blocks"] = dict(before=_quiet_blocks(left), after=_quiet_blocks(right))
     if drivers:
@@ -411,6 +456,9 @@ def main(argv=None):
     parser.add_argument("--peak-blocks", type=int, metavar="N", help="Find the busiest N blocks in each synthetic window")
     parser.add_argument("--gross-flows", action="store_true", help="Compare synthetic inflows, outflows and self transfers by asset")
     parser.add_argument("--quiet-blocks", action="store_true", help="Locate synthetic intervals without matching transfers")
+    parser.add_argument("--concentration", action="store_true", help="Rank synthetic peer shares by asset and direction")
+    parser.add_argument("--omit-transactions", action="store_true",
+                        help="Recompute synthetic raw deltas with each transaction omitted in turn")
     args = parser.parse_args(argv)
     try:
         with closing(sqlite3.connect(args.db.absolute().as_uri() + "?mode=ro", uri=True)) as db:
@@ -418,7 +466,8 @@ def main(argv=None):
             report = compare_windows(db, args.address, args.dataset, args.before, args.after, args.asset,
                                      peer=args.peer, per_block=args.per_block,
                                      drivers=args.drivers, peak_blocks=args.peak_blocks,
-                                     gross_flows=args.gross_flows, quiet_blocks=args.quiet_blocks)
+                                     gross_flows=args.gross_flows, quiet_blocks=args.quiet_blocks,
+                                     concentration=args.concentration, omit_transactions=args.omit_transactions)
     except (ValueError, OSError, sqlite3.Error) as exc:
         parser.error(str(exc))
     print(json.dumps(report, indent=2))
