@@ -134,7 +134,6 @@ function drawWatch(changed) {
     casePhrase = caseEvent = "";
     $("seek-start").value = watch.start;
     $("seek-end").value = watch.end;
-    $("replay-output").replaceChildren();
   }
   for (const input of [$("seek-start"), $("seek-end")]) {
     input.min = watch.start;
@@ -435,7 +434,15 @@ async function selectCase(id) {
   return "Opened case #" + id + ".";
 }
 
+function clearReplay() {
+  $("replay-output").replaceChildren();
+}
+
+for (const id of ["seek-start", "seek-end"]) $(id).addEventListener("input", clearReplay);
+
 async function load() {
+  // Saved coverage, rule evaluations and alert statuses can all change.
+  clearReplay();
   const [watches, counts] = await Promise.all([api("list"), api("workload")]);
   const workload = new Map(counts.map(row => [row.watch_id, row]));
   const saved = watches.find(w => w.id === watchId) || watches[0];
@@ -476,6 +483,7 @@ async function load() {
 }
 
 async function replay() {
+  clearReplay();
   const packet = await api("replay/" + watchId + "?start=" + encodeURIComponent($("seek-start").value) +
     "&end=" + encodeURIComponent($("seek-end").value));
   const output = $("replay-output");
