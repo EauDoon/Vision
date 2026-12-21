@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from urllib.parse import parse_qs, urlsplit
 
 
 def exercise_watch(page, expect, base, root):
@@ -303,3 +304,60 @@ def exercise_watch(page, expect, base, root):
     for width in (1440, 768, 390, 320):
         page.set_viewport_size({"width": width, "height": 900})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"Watch page overflow at {width}px"
+    exercise_filter_recovery(page, expect)
+
+
+def exercise_filter_recovery(page, expect):
+    # A full first page supplies a cursor that must not survive a new filter.
+    idle = page.locator("#workspace")
+    for endpoint, control, target, listing, retry in (
+        ("inbox", "inbox-filter", "dismissed", "alerts", "Retry alerts"),
+        ("cases", "case-status", "closed", "cases", "Retry investigations"),
+    ):
+        requests = []
+
+        def respond(route):
+            query = parse_qs(urlsplit(route.request.url).query)
+            requests.append(query)
+            if len(requests) in (2, 4):
+                route.fulfill(status=503, json={"error": "Page interrupted."})
+                return
+            ids = [1] if "before" in query else range(101, 1, -1)
+            status = query.get("status", ["new" if listing == "alerts" else "open"])[0]
+            rows = [dict(id=i, status=status, title=f"Case {i}", case_id=None,
+                         event_id=f"event-{i}", rule_name="Sample", block_number=i,
+                         direction="incoming", raw_amount="1", asset="ETH") for i in ids]
+            route.fulfill(json=rows)
+
+        pattern = f"**/api/watch/{endpoint}/**"
+        page.route(pattern, respond)
+        try:
+            rows = page.locator(f"#{listing} > li")
+            more = page.locator(f"#more-{listing}")
+            page.locator("#refresh").click()
+            expect(rows).to_have_count(100)
+            expect(idle).not_to_have_attribute("aria-busy", "true")
+            if listing == "alerts":
+                page.locator("#alerts input[type=checkbox]").first.check()
+                expect(page.locator("#group-triage")).to_be_enabled()
+            page.locator("#" + control).select_option(target)
+            expect(page.locator("#message")).to_have_text("Page interrupted.")
+            expect(rows).to_have_count(1)
+            expect(more).to_be_hidden()
+            if listing == "alerts":
+                expect(page.locator("#group-triage")).to_be_disabled()
+                expect(page.locator("#selection-count")).to_contain_text("0 selected")
+            page.get_by_role("button", name=retry).click()
+            expect(rows).to_have_count(100)
+            assert requests[1] == requests[2] and "before" not in requests[2]
+            assert requests[2]["status"] == [target]
+            more.click()
+            expect(page.locator("#message")).to_have_text("Page interrupted.")
+            expect(rows).to_have_count(100)
+            more.click()
+            expect(rows).to_have_count(101)
+            expect(more).to_be_hidden()
+            assert requests[3] == requests[4] and requests[4]["before"] == ["2"]
+            expect(rows.last).to_contain_text(target)
+        finally:
+            page.unroute(pattern, respond)
