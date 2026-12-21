@@ -246,6 +246,50 @@ def compare(before, after):
     return dict(report, relationship="order-indeterminate", direction_evidence="undetermined")
 
 
+def compare_series(packets):
+    """Keep each step visible even when the two endpoints are identical."""
+    if not 3 <= len(packets) <= 8:
+        raise ValueError("Choose three to eight exports in file order.")
+    steps = []
+    for index, (left, right) in enumerate(zip(packets, packets[1:]), 1):
+        report = compare_impact(left, right)
+        steps.append(dict(start=index, end=index + 1, relationship=report["relationship"],
+                          conflicts=report["conflicts"], scope_differences=report["scope_differences"],
+                          impact=report["impact"]))
+    return dict(schema="vision/watch-case-series@1", limits=list(LIMITS),
+                packets=[p["sha256"] for p in packets], steps=steps,
+                endpoints=compare(packets[0], packets[-1])["relationship"],
+                review_steps=[s["start"] for s in steps if s["relationship"] not in
+                              ("identical", "forward-consistent")])
+
+
+def compare_branches(base, left, right):
+    """Attribute work on baseline alerts only after verifying both extensions."""
+    relations = [compare(base, branch)["relationship"] for branch in (left, right)]
+    if any(r not in ("identical", "forward-consistent") for r in relations):
+        raise ValueError("Each branch must match or extend the supplied baseline.")
+    branches = [{a["id"]: a for a in packet["case"]["alerts"]} for packet in (left, right)]
+    rows = []
+    for alert in sorted(base["case"]["alerts"], key=lambda a: a["id"]):
+        first, second = (side[alert["id"]] for side in branches)
+        offset = len(alert["triage"])
+        a, b = first["triage"][offset:], second["triage"][offset:]
+        if not a and not b:
+            continue
+        if a and b:
+            outcome = "same status" if first["status"] == second["status"] else "disagreement"
+        else:
+            outcome = "left only" if a else "right only"
+        rows.append(dict(alert_id=alert["id"], event_id=alert["event_id"], rule_name=alert["rule_name"],
+                         initial=alert["status"], left=a, right=b, outcome=outcome))
+    return dict(schema="vision/watch-case-branches@1", limits=list(LIMITS),
+                scope="Triage changes on baseline alerts only. Later attachments are outside this comparison.",
+                base=base["sha256"], left=left["sha256"], right=right["sha256"],
+                left_relationship=relations[0], right_relationship=relations[1],
+                peer_relationship=compare(left, right)["relationship"], decisions=rows,
+                disagreements=[r["alert_id"] for r in rows if r["outcome"] == "disagreement"])
+
+
 def compare_impact(before, after):
     """Compare amounts and pending work in file order, independently of case closure."""
     report = compare(before, after)
