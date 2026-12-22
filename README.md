@@ -66,6 +66,10 @@ With adjacent windows, add `--split-sweep` to see whether moving the dividing li
 
 Use `python3 transfer_review.py --flows` to total raw transfers by contract and counterparty across the three saved blocks. Each address includes the block, transaction and log references. A verified empty block is listed separately. An unavailable or mismatched observation prevents a combined total.
 
+Use `python3 transfer_review.py --coverage` to account for every saved log, including the block with zero matches. Each position counts under the first exclusion shown or under Included. A group’s example index is block-wide. Failed and empty receipt counts can overlap.
+
+Run `python3 transfer_review.py --transaction 0xcd474a3f5b5e3995dc1c2c0c6d63ce14787cea8c1203af11c7170a7d62985da4` to see all 30 projected logs in that receipt, the two matches and each exclusion. An empty receipt still has a status. A missing hash only establishes absence from these three blocks.
+
 Compare `python3 transfer_review.py --explain-log 22431084 136` with the same command at index `138`. The first log records an approval and the second records a transfer. The report shows the receipt outcome, topic count, signature, Vault position and the matched transfer or exclusion reasons. The index starts at zero across the block. Both commands use only the bundled data and retain the packet digest.
 
 ## Compare Balancer Vault replays
