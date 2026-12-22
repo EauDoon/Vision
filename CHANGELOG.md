@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Trace queue reversals across saved case exports and reconcile competing decisions on two copies in text or printable HTML.
+
 Filter address dossiers by transfer direction and download transaction totals with a separate row for each asset.
 
 Trace temporary row changes across saved captures and locate the files where two providers disagree or lack comparable evidence.

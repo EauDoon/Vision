@@ -20,9 +20,13 @@ Each input must pass the same evidence verification as `python3 watch_cases.py -
 
 Run `python3 compare_cases.py first.json second.json --then third.json --then fourth.json --format json` to see each adjacent change in queue and linked amounts. Supply three to eight exports in the order you want to inspect. The report compares the endpoints separately. Each number in `review_steps` marks the start of a step that needs attention, counting from 1. Inspect the step's relationship and conflicts. An incompatible pair has no impact calculation. File order cannot prove chronology.
 
+For a printable handoff, replace `--format json` with `--format html -o sequence.html` or omit the format for text. **Reverses step** identifies the earlier entry or exit undone by this queue change, even when the endpoints match. An incompatible step resets that tracking. Leaving the queue need not mean resolution.
+
 ### Compare work on two copies
 
 Run `python3 compare_cases.py left.json right.json --base original.json --format json` to isolate decisions recorded since the original on either copy. Both copies must match or extend the baseline, or the command exits 1. For each changed baseline alert, compare the two sequences of new decisions. Only changes on both sides ending in different states count as disagreements. Later attachments are outside this view. The report leaves the copies untouched and cannot establish shared origin.
+
+Use `--format html -o copies.html` for a worksheet that separates disagreements, one-sided work and matching final states. Text shows the same groups by default. Read both decision trails, including intermediate changes. Keep the report with the original evidence.
 
 ## Read the result
 

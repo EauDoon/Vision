@@ -82,6 +82,62 @@ class CaseComparison(unittest.TestCase):
         self.assertEqual(impact["follow_up"][0]["change"], "reason changed")
         self.assertEqual(impact["follow_up"][0]["after"], ["mixed decisions"])
 
+    def test_recipient_reports_for_a_series_and_two_copies(self):
+        import subprocess
+        import sys
+        folder = Path(self.temp.name)
+        program = Path(__file__).resolve().parents[1] / "compare_cases.py"
+
+        def save(name, packet):
+            path = folder / name
+            path.write_text(json.dumps(packet), encoding="utf-8")
+            return path
+
+        def run(*args):
+            return subprocess.run([sys.executable, str(program), *args], cwd=folder,
+                                  text=True, capture_output=True, timeout=10)
+
+        first = save("first.json", self.first)
+        alert = self.first["case"]["alerts"][0]["id"]
+        self.work.triage(alert, "reviewed")
+        left = save("left.json", self.work.export(self.cid))
+        self.work.triage(alert, "dismissed")
+        right = save("right.json", self.work.export(self.cid))
+        for mode in ("text", "html"):
+            series = run(first, left, "--then", first, "--format", mode)
+            branches = run(left, right, "--base", first, "--format", mode)
+            self.assertEqual((series.returncode, branches.returncode), (0, 0), series.stderr + branches.stderr)
+            for phrase in ("Step 2", "reverse-consistent", "left queue", "entered queue", "fixture:eth:1"):
+                self.assertIn(phrase, series.stdout)
+            for phrase in ("Disagreements", "reviewed", "dismissed", "ETH credit", "fixture:eth:1"):
+                self.assertIn(phrase, branches.stdout)
+            self.assertNotIn("<script", branches.stdout)
+            self.assertIn("Reverses step", series.stdout)
+            one = run(left, first, "--base", first, "--format", mode)
+            self.assertIn("No new decision", one.stdout)
+            self.assertIn("Disagreements on 0", one.stdout)
+            if mode == "text":
+                self.assertIn("entered queue | none | unreviewed | 1", series.stdout)
+                self.assertIn(" | 1", next(s for s in series.stdout.splitlines() if "entered queue" in s))
+        target = folder / "review.html"
+        args = [left, right, "--base", first, "--format", "html", "-o", target]
+        self.assertEqual(run(*args).returncode, 0)
+        original = target.read_bytes()
+        self.assertEqual(run(*args).returncode, 1)
+        self.assertEqual(target.read_bytes(), original)
+        self.assertEqual(run(first, left, "--base", right, "--format", "html").returncode, 1)
+        self.assertEqual(run(first, first, "--then", left, "--then", first, "--format", "html").returncode, 0)
+
+    def test_series_withholds_incompatible_impact_in_reader_reports(self):
+        from compare_cases import render_html, render_text
+        from watch_compare import compare_series
+        later = self.progressed()
+        other = changed(later, lambda c: c.update(title="Unrelated"))
+        report = compare_series([self.first, later, other])
+        for render in (render_text, render_html):
+            self.assertIn("Step 2 · Impact withheld", render(report))
+            self.assertIn("125000000000000000", render(report))
+
     def test_decision_disputes_require_changes_on_both_copies(self):
         from watch_compare import compare_branches
         alert = self.first["case"]["alerts"][0]["id"]
