@@ -99,6 +99,14 @@ The six provider and block pairs each have one `history` entry per file in argum
 
 `transitions` counts adjacent changes in any of those three fields, once per pair of entries. Timestamps, error text and row contents alone do not count. Use `--compare-observations` to inspect row changes.
 
+### Find temporary disagreements
+
+Run `python3 replay_compare.py --observation-history first.json retry.json later.json` to compare each adjacent pair. A changed amount that later returns to its initial value appears twice even if the decision label never changed. Inspect each step's skipped windows. The report never compares across a gap.
+
+Run `python3 replay_compare.py --provider-history first.json retry.json later.json` to locate files in which the two providers disagree with each other. Each block lists conflicts (`different` rows or a `different_block`) separately from unavailable evidence (`incomplete`). Equal observations can both disagree with the archive. Use `--compare-providers --capture retry.json` for the individual rows.
+
+Both commands use 2 to 20 files in argument order. File numbers start at 1 and refer to the capture list, including repeated files.
+
 ### Capture sources and static reports
 
 The operators publish keyless endpoints. The host override applies to this capture command and permits Automata's public endpoint. [Allnodes PublicNode](https://ethereum.publicnode.com/) · [Automata 1RPC network table](https://docs.1rpc.io/using-the-web3-api/networks)

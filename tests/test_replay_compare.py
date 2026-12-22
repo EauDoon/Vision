@@ -379,6 +379,47 @@ class ReplayComparisonTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replay_compare.trace_transaction(packet, "unknown")
 
+    def test_cli_tracks_transient_row_changes_and_provider_splits(self):
+        capture = json.loads(replay_compare.CAPTURE_PATH.read_bytes())
+        capture["captured_at"] = "2026-11-20T08:00:00Z"
+        ref = self.references[FIRST]
+        row = ref["expected"]["rows"][0]
+        for provider in capture["providers"]:
+            provider["blocks"][0] = observed(ref, rows=[row])
+            provider["blocks"][2] = observed(self.references[EMPTY])
+        middle = copy.deepcopy(capture)
+        changed = dict(row, raw_amount=str(int(row["raw_amount"]) + 1))
+        middle["providers"][0]["blocks"][0] = observed(ref, rows=[changed])
+        middle["providers"][1]["blocks"][2] = observed(self.references[EMPTY], block_hash=OTHER_HASH)
+        middle["providers"].reverse()
+        with tempfile.TemporaryDirectory() as folder:
+            first = Path(folder) / "first.json"
+            second = Path(folder) / "second.json"
+            first.write_text(json.dumps(capture), encoding="utf-8")
+            second.write_text(json.dumps(middle), encoding="utf-8")
+
+            def run(*args):
+                return subprocess.run([sys.executable, str(ROOT / "replay_compare.py"), *args],
+                                      cwd=folder, capture_output=True, text=True)
+
+            paths = (first, second, first)
+            rows = run("--observation-history", *paths)
+            pairs = run("--provider-history", *paths)
+            self.assertEqual((rows.returncode, pairs.returncode), (0, 0), rows.stderr + pairs.stderr)
+            steps = json.loads(rows.stdout)["steps"]
+            self.assertEqual([(s["before_file"], s["after_file"]) for s in steps], [(1, 2), (2, 3)])
+            self.assertEqual([s["changes"][0]["changed"][0]["fields"]["raw_amount"]["after"]
+                              for s in steps], [changed["raw_amount"], row["raw_amount"]])
+            self.assertEqual([len(s["skipped"]) for s in steps], [3, 3])
+            windows = json.loads(pairs.stdout)["windows"]
+            self.assertEqual(windows[0]["statuses"], ["equal", "different", "equal"])
+            self.assertEqual(windows[0]["conflict_files"], [2])
+            self.assertEqual(windows[1]["unavailable_files"], [1, 2, 3])
+            self.assertEqual(windows[2]["statuses"], ["equal", "different_block", "equal"])
+            self.assertEqual(run("--observation-history", first).returncode, 2)
+            self.assertEqual(run("--provider-history", *([first] * 21)).returncode, 2)
+            self.assertEqual(run("--provider-history", *paths, "--verify", first).returncode, 2)
+
     def test_cli_tracks_retries_even_when_decisions_do_not_change(self):
         first = replay_compare.read_json(replay_compare.CAPTURE_PATH)
         second = copy.deepcopy(first)
