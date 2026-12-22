@@ -106,6 +106,47 @@ class TransferReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             explain_log(17034869, 208)
 
+    def test_receipt_lookup_and_log_accounting(self):
+        def run(*args):
+            return subprocess.run([sys.executable, str(ROOT / "transfer_review.py"), *args],
+                                  capture_output=True, text=True, timeout=15)
+
+        receipt = run("--transaction", TX_2025)
+        accounting = run("--coverage")
+        self.assertEqual((receipt.returncode, accounting.returncode), (0, 0), receipt.stderr + accounting.stderr)
+        detail = json.loads(receipt.stdout)
+        self.assertEqual([item["log_index"] for item in detail["logs"]], list(range(133, 163)))
+        self.assertEqual([item["log_index"] for item in detail["logs"] if item["included"]], [138, 139])
+        self.assertIn("Approval", detail["logs"][3]["reasons"][0])
+        self.assertEqual(detail["packet_sha256"], self.packet["sha256"])
+        empty = next(r for r in fixture(17034869)["receipts"] if not r["logs"] and not r["status"])
+        failed = json.loads(run("--transaction", empty["tx_hash"]).stdout)
+        self.assertEqual(failed["logs"], [])
+        self.assertFalse(failed["receipt_status"])
+        for arg in ("0x" + "ff" * 32, TX_2025[:-1]):
+            result = run("--transaction", arg)
+            self.assertEqual((result.returncode, result.stdout), (1, ""))
+        model = json.loads(accounting.stdout)
+        self.assertEqual(model["packet_sha256"], detail["packet_sha256"])
+        counts = {22431084: [0, 83, 25, 28, 95, 2], 17034870: [0, 228, 34, 72, 174, 2],
+                  17034869: [0, 116, 14, 33, 45, 0]}
+        self.assertEqual(len(model["blocks"]), 3)
+        for block in model["blocks"]:
+            number = block["block_number"]
+            self.assertEqual([g["count"] for g in block["groups"]], counts[number])
+            self.assertEqual(sum(g["count"] for g in block["groups"]), BLOCKS[number][2])
+            self.assertEqual(block["receipts"], BLOCKS[number][1])
+            self.assertEqual(block["status"], "verified_zero" if number == 17034869 else "matched")
+        self.assertNotEqual(run("--coverage", "--transaction", TX_2023).returncode, 0)
+        import transfer_review
+        incomplete = copy.deepcopy(self.packet)
+        incomplete["blocks"][-1]["coverage"]["complete"] = False
+        with patch.object(transfer_review, "build_packet", return_value=incomplete):
+            with self.assertRaises(ValueError):
+                transfer_review.explain_transaction(TX_2023)
+            with self.assertRaises(ValueError):
+                transfer_review.coverage_report()
+
     def test_full_rows_block_hash_archive_pins_and_coverage(self):
         reviews = self.packet["blocks"]
         self.assertCountEqual([b["block_number"] for b in reviews], BLOCKS)
