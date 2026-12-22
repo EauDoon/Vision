@@ -53,7 +53,10 @@ class ComparisonCommand(unittest.TestCase):
         self.assertEqual(series["review_steps"], [2])
         self.assertEqual([s["relationship"] for s in series["steps"]], ["forward-consistent", "reverse-consistent"])
         self.assertEqual(series["steps"][1]["impact"]["flows"][0]["delta"], "-125000000000000000")
-        self.assertEqual(self.compare(self.before, self.after, "text", *options).returncode, 2)
+        text = self.compare(self.before, self.after, "text", *options)
+        self.assertEqual(text.returncode, 0, text.stderr)
+        self.assertIn("Endpoints identical. Steps to review 1", text.stdout)
+        self.assertIn("-125000000000000000", text.stdout)
         self.assertEqual(self.compare(self.before, self.after, "json", *(options * 7)).returncode, 2)
         output = self.folder / "invalid-series.json"
         fail = self.compare(self.before, self.after, "json", *options, "--then", self.folder / "missing", "-o", output)

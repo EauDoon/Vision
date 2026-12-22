@@ -47,7 +47,68 @@ def intervals(ranges):
     return ", ".join(str(lo) if lo == hi else f"{lo}–{hi}" for lo, hi in ranges) or "None"
 
 
+def headline(report):
+    if "steps" in report:
+        return f'File order only. Endpoints {report["endpoints"]}. Steps to review {len(report["review_steps"])}.'
+    if "decisions" in report:
+        return f'Copy comparison. Disagreements on {len(report["disagreements"])} baseline alerts.'
+    return LABELS[report["relationship"]]
+
+
+def series_sections(report):
+    yield "File order", ("Position", "SHA-256"), list(enumerate(report["packets"], 1))
+    transitions = {}
+    for step in report["steps"]:
+        number = step["start"]
+        attention = number in report["review_steps"]
+        yield f'Step {number}', ("From", "To", "Relationship", "Review"), [
+            (number, step["end"], step["relationship"], "yes" if attention else "no")]
+        impact = step["impact"]
+        if impact is None:
+            yield f"Step {number} · Impact withheld", ("Scope differences", "Conflicts"), [
+                (", ".join(step["scope_differences"]) or "none", step["conflicts"])]
+            transitions.clear()
+            continue
+        if impact["flows"]:
+            yield f"Step {number} · Linked net", ("Asset", "Earlier file raw", "Next file raw", "Change"), [
+                (r["asset"], r["before_net"], r["after_net"], r["delta"]) for r in impact["flows"]]
+        rows = []
+        for task in impact["follow_up"]:
+            event, change = task["event_id"], task["change"]
+            reversal = None
+            if change in ("entered queue", "left queue"):
+                reversal = transitions.get(event)
+                transitions[event] = number
+            rows.append((event, change, ", ".join(task["before"]) or "none",
+                         ", ".join(task["after"]) or "none", reversal))
+        yield f"Step {number} · Queue", ("Event", "Change", "From reasons", "To reasons", "Reverses step"), (
+            rows or [("None", "No pending events", "", "", "")])
+
+
+def branch_sections(report):
+    yield "Inputs", ("Copy", "SHA-256", "Relative to baseline"), [
+        ("Baseline", report["base"], "original"), ("Left", report["left"], report["left_relationship"]),
+        ("Right", report["right"], report["right_relationship"])]
+    yield "Comparison scope", ("Scope", "Between copies"), [(report["scope"], report["peer_relationship"])]
+
+    def trail(entries):
+        return " → ".join(f'#{e["id"]} {e["status"]} ({e["at"]})' for e in entries) or "No new decision"
+
+    for label, outcomes in (("Disagreements", ("disagreement",)), ("One-sided decisions", ("left only", "right only")),
+                            ("Same ending state", ("same status",))):
+        rows = [(r["alert_id"], r["event_id"], r["rule_name"], r["initial"], trail(r["left"]), trail(r["right"]))
+                for r in report["decisions"] if r["outcome"] in outcomes]
+        yield label, ("Alert", "Event", "Rule", "Baseline", "Left decisions", "Right decisions"), (
+            rows or [("None", "", "", "", "", "")])
+
+
 def sections(report):
+    if "steps" in report:
+        yield from series_sections(report)
+        return
+    if "decisions" in report:
+        yield from branch_sections(report)
+        return
     left, right = report["before"], report["after"]
     yield "Input packets", ("Field", "Left", "Right"), [
         ("SHA-256", left["sha256"], right["sha256"]),
@@ -131,7 +192,7 @@ def sections(report):
 
 
 def render_text(report):
-    lines = ["Vision case comparison", LABELS[report["relationship"]],
+    lines = ["Vision case comparison", headline(report),
              "Origin unproven. Local identifiers and consistent histories cannot identify a shared database."]
     for title, header, rows in sections(report):
         lines.extend(("", title, " | ".join(header)))
@@ -159,7 +220,7 @@ def render_html(report):
               '<meta name="viewport" content="width=device-width, initial-scale=1">',
               "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">",
               "<title>Vision case comparison</title><style>", STYLE, "</style></head><body><main>",
-              "<header><h1>Case comparison</h1><p class=\"outcome\">", escape(LABELS[report["relationship"]]),
+              "<header><h1>Case comparison</h1><p class=\"outcome\">", escape(headline(report)),
               "</p><p>Origin unproven. Local identifiers and consistent histories cannot identify a shared database.</p></header>"]
     for title, header, rows in sections(report):
         output += ["<section><h2>", escape(title), '</h2><div class="scroll"><table aria-label="',
@@ -184,11 +245,9 @@ def main(argv=None):
     parser.add_argument("-o", "--output", metavar="NEW_FILE", help="Save the report to a new file")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--impact", action="store_true", help="Include net changes by asset and event review queue changes")
-    mode.add_argument("--then", action="append", metavar="FILE", help="Compare another export in order (JSON, up to six)")
-    mode.add_argument("--base", action="append", metavar="FILE", help="Compare triage on both copies against a baseline (JSON)")
+    mode.add_argument("--then", action="append", metavar="FILE", help="Compare another export in order (up to six)")
+    mode.add_argument("--base", action="append", metavar="FILE", help="Compare triage on both copies against a baseline")
     args = parser.parse_args(argv)
-    if (args.then or args.base is not None) and args.format != "json":
-        parser.error("Use --format json with --then or --base.")
     inputs = [("Left input", args.left), ("Right input", args.right)]
     if args.then:
         if len(args.then) > 6:
