@@ -251,6 +251,43 @@ class BackfillTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_fill(max_new_windows=0)
 
+    def offline(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), patch('backfill.crawl', side_effect=AssertionError):
+            self.assertEqual(main([A, '--db', str(self.store.path), '--start', '10', *args]), 0)
+        return json.loads(out.getvalue())
+
+    def test_capped_plan_matches_ingestion_order_and_skips_checkpoints(self):
+        self.run_fill(start=24, end=27)
+        before = self.store.path.read_bytes()
+        args = ['--end', '27', '--plan', '--window', '7', '--newest-first', '--max-new-windows', '1']
+        plan = self.offline(*args)
+        self.assertEqual(self.store.path.read_bytes(), before)
+        self.assertEqual(plan['next_run'], [dict(from_block=17, to_block=23)])
+        self.assertEqual(plan['deferred_windows'], [dict(from_block=10, to_block=16)])
+        result = self.run_fill(window=7, newest_first=True, max_new_windows=1)
+        self.assertEqual(plan['next_window'], result['next_window'])
+        self.assertIsNone(self.offline(*args)['next_window'])
+        self.run_fill(start=10, end=16)
+        self.assertEqual(self.offline(*args)['next_run'], [])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.offline(*args[:-1], '0')
+
+    def test_compare_adaptive_widths_matches_exact_mixed_checkpoints(self):
+        for first, last in [(10, 13), (14, 20)]:
+            self.run_fill(start=first, end=last)
+        before = self.store.path.read_bytes()
+        args = ['--end', '20', '--compare-windows']
+        fixed = self.offline(*args)
+        mixed = self.offline(*args, '--adaptive')
+        self.assertEqual(min(opt['pending_blocks'] for opt in fixed['options']), 7)
+        self.assertEqual([opt['pending_blocks'] for opt in mixed['options']], [11, 11, 11, 7, 7, 7, 0, 0])
+        self.assertEqual(mixed['fewest_windows'], 8)
+        self.assertEqual(mixed['coverage'], fixed['coverage'])
+        self.assertEqual(self.store.path.read_bytes(), before)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.offline(*args, '--max-new-windows', '1')
+
     def test_cli_requires_operator_rpc(self):
         with patch.dict('os.environ',{'VISION_RPC_URL':''}), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
             main([A,'--start','10','--end','17'])

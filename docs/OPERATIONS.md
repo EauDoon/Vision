@@ -27,6 +27,8 @@ python3 backfill.py 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48 --start 21000000 
 
 Add `--plan` to inspect the exact range without RPC credentials or a provider call. It prints `resumed_windows` and `pending_windows` from one read-only snapshot. A missing index leaves every window pending and creates no files. A pending window can require multiple provider requests. The plan gives no price or finality guarantee.
 
+Combine `--plan --max-new-windows 1` to see the next batch without collecting it. The full pending list stays visible. `next_run` lists the new windows within the allowance, `deferred_windows` lists the rest and `next_window` is the first deferred interval or null. With `--newest-first`, the latest unsaved interval comes first. A later run checks local evidence again.
+
 Use `--max-new-windows 1` in an ingestion run to save at most one new window at a time. Saved windows do not use the allowance. If work remains, status `paused` and exit 2 identify `next_window`. Repeat the same command to continue. Provider and commit failures still exit 1. Complete runs exit 0. The cap counts saved windows, including empty ones. Calls and retries within each window remain possible.
 
 The CLI accepts up to 128 inclusive blocks per invocation, 1–8 blocks per window and at most two retries. Rerunning the same command resumes an exact saved account/range window after checking its block headers, event count, and links to the stored live event rows. New scans also record a SHA-256 over those rows. A nonempty scan from an older database is read again once to establish that record. Empty windows can resume with zero linked events. A matching checkpoint is local evidence, not independent provider corroboration. Each window is committed in one SQLite write transaction. Its headers must agree with both adjacent stored windows wherever present, including when importing older blocks after newer ones. Older databases retain parent evidence in saved scan records. A missing parent for an existing successor requires re-observing that successor. Failed windows leave earlier evidence intact. Repeated identical events are deduplicated.
@@ -46,6 +48,8 @@ python3 backfill.py 0x1111111111111111111111111111111111111111 --db data/vision.
 Read `coverage` to find observed heights, gaps and overlap between distinct valid window bounds. Repeat scans of the same interval count once. The range includes only local evidence for that address that passes the existing checkpoint checks.
 
 Inspect `options` for the exact work remaining at each allowed window size. A saved interval that covers only part of a proposed window cannot resume it. Use the size in `fewest_blocks` to minimize the total number of heights in pending windows or `fewest_windows` to minimize pending windows. Ties favor the smaller other count, then the wider size. The counts exclude retries and do not estimate provider requests or cost. Inspect specific intervals with `--plan --window N` in place of `--compare-windows`.
+
+Use `--compare-windows --adaptive` to compare maximum widths instead of fixed widths. Each row uses the same mixed-width partition as `--plan --adaptive --window N`. For example, exact checkpoints 10–13 and 14–20 cover the range 10–20 at maximum width 7 or 8, even though no fixed width reuses both.
 
 ### Reuse different checkpoint sizes and collect recent blocks first
 
