@@ -442,12 +442,15 @@ def trace_transaction(packet, tx_hash):
 
 def compare_observations(before, after):
     """Compare complete observations only where log indices share a block identity."""
+    return _observation_changes(build_packet(before), build_packet(after))
+
+
+def _observation_changes(first, second):
     def windows(packet):
         return {(source["id"], block["block_number"]): block
                 for source in packet["sources"] if source["kind"] == "public_capture"
                 for block in source["blocks"]}
 
-    first, second = build_packet(before), build_packet(after)
     left, right = windows(first), windows(second)
     changes, skipped = [], []
     for key, old in left.items():
@@ -476,6 +479,39 @@ def compare_observations(before, after):
     return {"schema": "vision/replay-observation-changes@1",
             "before": first["capture"], "after": second["capture"],
             "compared": len(left) - len(skipped), "skipped": skipped, "changes": changes}
+
+
+def observation_history(captures):
+    """Compare adjacent files only. Never bridge a missing or unverified window."""
+    previous = None
+    inputs, steps = [], []
+    for number, capture in enumerate(captures, 1):
+        packet = build_packet(capture)
+        inputs.append(packet["capture"])
+        if previous is not None:
+            diff = _observation_changes(previous, packet)
+            steps.append(dict(before_file=number - 1, after_file=number, compared=diff["compared"],
+                              changes=diff["changes"], skipped=diff["skipped"]))
+        previous = packet
+    return {"schema": "vision/observation-history@1", "captures": inputs, "steps": steps}
+
+
+def provider_history(captures):
+    """Find files with disagreement between providers, separately from missing evidence."""
+    inputs, windows = [], {}
+    for number, capture in enumerate(captures, 1):
+        comparison = provider_comparison(build_packet(capture))
+        inputs.append(comparison["capture"])
+        for item in comparison["windows"]:
+            block, status = item["block"], item["status"]
+            row = windows.setdefault(block, dict(block=block, statuses=[], conflict_files=[], unavailable_files=[]))
+            row["statuses"].append(status)
+            if status == "incomplete":
+                row["unavailable_files"].append(number)
+            elif status in ("different", "different_block"):
+                row["conflict_files"].append(number)
+    return {"schema": "vision/provider-history@1", "captures": inputs,
+            "providers": [key for key, _, _ in capture_providers.PROVIDERS], "windows": list(windows.values())}
 
 
 def attempt_history(captures):
@@ -519,6 +555,10 @@ def main(argv=None):
                             help="Report changed provider decisions across two saved captures, in argument order.")
     comparison.add_argument("--attempt-history", type=Path, nargs="+", metavar="FILE",
                             help="Track attempts, stages and decisions across 2 to 20 offline captures in input order.")
+    comparison.add_argument("--observation-history", type=Path, nargs="+", metavar="FILE",
+                            help="Inspect changes in each provider's rows across 2 to 20 saved captures.")
+    comparison.add_argument("--provider-history", type=Path, nargs="+", metavar="FILE",
+                            help="Locate provider conflicts and evidence gaps across 2 to 20 saved captures.")
     comparison.add_argument("--compare-providers", action="store_true",
                             help="Compare the two provider observations in one offline capture.")
     comparison.add_argument("--trace-transaction", metavar="HASH",
@@ -526,16 +566,19 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.verify and (args.compare_providers or args.trace_transaction is not None):
         parser.error("Select verification or a capture report.")
-    if args.attempt_history and not 2 <= len(args.attempt_history) <= 20:
-        parser.error("--attempt-history requires 2 to 20 capture files")
-    if args.attempt_history and (args.capture or args.verify):
-        parser.error("--attempt-history cannot be combined with --capture or --verify")
+    history = args.attempt_history or args.observation_history or args.provider_history
+    if history and not 2 <= len(history) <= 20:
+        parser.error("A history requires 2 to 20 capture files")
+    if history and (args.capture or args.verify):
+        parser.error("A history cannot be combined with --capture or --verify")
     paths = args.compare_captures or args.compare_observations
     if paths and (args.capture or args.verify):
         parser.error("Comparisons take two files and cannot be combined with --capture or --verify")
     try:
-        if args.attempt_history:
-            report = attempt_history(read_json(path) for path in args.attempt_history)
+        if history:
+            summarize = (observation_history if args.observation_history else
+                         provider_history if args.provider_history else attempt_history)
+            report = summarize(read_json(path) for path in history)
             print(json.dumps(report, indent=2))
             return 0
         if paths:
