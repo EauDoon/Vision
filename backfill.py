@@ -84,6 +84,10 @@ def _adaptive_windows(db, address, start, end, width):
                 and _saved_window(db, address, first, last)):
             saved.add((first, last))
 
+    return _adaptive_partition(saved, start, end, width)
+
+
+def _adaptive_partition(saved, start, end, width):
     # Each suffix can begin with any one legal window. Prefer wider first steps on ties.
     costs = {end + 1: (0, 0, 0)}
     next_block = {}
@@ -137,7 +141,7 @@ def _intervals(heights):
     return ranges
 
 
-def compare_windows(path, address, *, start, end):
+def compare_windows(path, address, *, start, end, adaptive=False):
     """Distinguish observed heights from exact resumable windows on a single snapshot."""
     address = normalize_address(address)
     _bounds(start, end, 8, 0)
@@ -164,15 +168,20 @@ def compare_windows(path, address, *, start, end):
                     gaps=_intervals(n for n, count in hits.items() if not count))
     options = []
     for size in range(1, 9):
-        pending = [span for span in _windows(start, end, size) if span not in saved]
+        schedule = (_adaptive_partition(saved, start, end, size) if adaptive
+                    else _windows(start, end, size))
+        pending = [span for span in schedule if span not in saved]
         options.append(dict(window=size, pending_windows=len(pending),
                             pending_blocks=sum(b - a + 1 for a, b in pending)))
     # Prefer fewer windows for equal block counts, then the widest size for ties.
     blocks = min(options, key=lambda r: (r['pending_blocks'], r['pending_windows'], -r['window']))
     windows = min(options, key=lambda r: (r['pending_windows'], r['pending_blocks'], -r['window']))
-    return dict(status='compared', chain_id=1, address=address, from_block=start, to_block=end,
+    report = dict(status='compared', chain_id=1, address=address, from_block=start, to_block=end,
                 coverage=coverage, options=options, fewest_blocks=blocks['window'],
                 fewest_windows=windows['window'], limits=LIMITS)
+    if adaptive:
+        report['adaptive'] = True
+    return report
 
 
 def run_backfill(store, address, *, start, end, rpc_url, window=8, retries=1,
@@ -257,9 +266,9 @@ def main(argv=None):
     mode.add_argument('--compare-windows', action='store_true',
                       help='Compare local coverage and exact checkpoint reuse at all eight sizes offline.')
     mode.add_argument('--plan', action='store_true', help='Inspect local checkpoints only, without RPC or writes.')
-    mode.add_argument('--max-new-windows', type=int, help='Pause before the next unsaved window after 1–128 new windows.')
+    parser.add_argument('--max-new-windows', type=int, help='Limit ingestion or preview the next 1–128 new windows with --plan.')
     args = parser.parse_args(argv)
-    if args.compare_windows and (args.adaptive or args.newest_first):
+    if args.compare_windows and (args.max_new_windows is not None or args.newest_first):
         parser.error('Use --plan to inspect a specific schedule.')
     if args.compare_windows and args.window is not None:
         parser.error('--compare-windows examines every size. Omit --window.')
@@ -273,11 +282,17 @@ def main(argv=None):
         if args.plan or args.compare_windows:
             try:
                 if args.compare_windows:
-                    plan = compare_windows(args.db, args.address, start=args.start, end=args.end)
+                    plan = compare_windows(args.db, args.address, start=args.start, end=args.end, adaptive=args.adaptive)
                 else:
                     plan = plan_backfill(args.db, args.address, start=args.start, end=args.end,
                                          window=args.window, adaptive=args.adaptive,
                                          newest_first=args.newest_first)
+                    if args.max_new_windows is not None:
+                        pending = plan['pending_windows']
+                        cap = args.max_new_windows
+                        deferred = pending[cap:]
+                        plan.update(max_new_windows=cap, next_run=pending[:cap],
+                                    deferred_windows=deferred, next_window=deferred[0] if deferred else None)
             except (OSError, sqlite3.Error):
                 print(json.dumps({'status': 'failed', 'error': 'Unable to read local checkpoints.'}))
                 return 1
