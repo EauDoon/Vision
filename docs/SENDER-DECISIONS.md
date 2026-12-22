@@ -31,6 +31,17 @@ python3 incident_handoff.py check-decision handoff.json left.json right.json dec
 
 The checked report keeps the source question, both return records, the selected side's checksum and literal comparison, and the sender's reason. For the adoption above, its expected window is `1100000..1100003` and the observed window is `1100004..1100007`. An adopted finding about a field can establish that comparison even when the broader question asks about motive or ownership. Those interpretations require separate evidence. The case status remains the value in the original case export.
 
+## Review unused checks or a second decision
+
+```sh
+python3 incident_handoff.py check-decision handoff.json left.json right.json decisions.json --unselected
+python3 incident_handoff.py check-decision handoff.json left.json right.json decisions.json --compare-with other.json
+```
+
+The first view brings together field comparisons from sides the sender did not select. It includes checks on unresolved or deferred questions. An unanswered question contributes no field check. A side may repeat the same literal as the selected response. The sender's reason provides context for interpreting the selection.
+
+The second view verifies both decisions against the same handoff and ordered returns. It lists changed actions, adopted sides and findings, follow-up questions, numbering and reasons. Adding an earlier follow-up can shift later numbers even when the text stays identical. Order the files yourself. Neither record is changed. You can pin the second decision with `--expect-comparison-sha256 DIGEST`. Both views support `--format json` and writing to a new file with `-o`.
+
 ## Send only the follow-up handoff
 
 ```sh

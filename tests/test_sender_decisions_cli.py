@@ -69,6 +69,42 @@ class SenderDecisionCLI(unittest.TestCase):
         self.assertFalse(path.exists())
         self.assertFalse(list(self.folder.glob(".vision-handoff-*")))
 
+    def test_unselected_fields_and_changed_sender_decisions(self):
+        packet = self.adjudicate()
+        self.ok("adjudicate", *PAIR, *self.pins, "--by", "Second desk",
+                "--adopt", "1", "left", "Use the supported window.",
+                "--unresolved", "2", "Still unknown.", "-o", "other-decision.json")
+        args = ("check-decision", *PAIR, DECISIONS, *self.pins, "--expect-decision-sha256", packet["sha256"])
+        unselected = self.cli(*args, "--unselected", "--format", "json")
+        compare = self.cli(*args, "--compare-with", "other-decision.json", "--format", "json")
+        self.assertEqual((unselected.returncode, compare.returncode), (0, 0), unselected.stderr + compare.stderr)
+        spare = json.loads(unselected.stdout)
+        self.assertEqual([(q["number"], q["side"], q["field"]) for q in spare["checks"]],
+                         [(1, "left", "window"), (2, "right", "amount")])
+        self.assertEqual(spare["checks"][1]["observed"], "native:125000000000000000")
+        self.assertEqual(spare["checks"][1]["action"], "follow-up")
+        self.assertIn("1100004..1100007", self.ok(*args, "--unselected"))
+        changes = json.loads(compare.stdout)
+        self.assertEqual([r["changes"] for r in changes["differences"]],
+                         [["side", "finding", "reason"], ["action", "follow-up question", "follow-up number", "reason"]])
+        self.assertEqual(changes["differences"][1]["first"]["followup_number"], 1)
+        self.assertIsNone(changes["differences"][1]["second"]["followup_number"])
+        self.assertIn("Use the supported window.", self.ok(*args, "--compare-with", "other-decision.json"))
+        self.assertEqual(json.loads(self.ok(*args, "--compare-with", DECISIONS, "--format", "json"))["differences"], [])
+        self.ok("adjudicate", PAIR[0], PAIR[2], PAIR[1], "--by", "Third desk",
+                "--unresolved", "1", "Unknown.", "--unresolved", "2", "Unknown.", "-o", "swapped.json")
+        self.ok("adjudicate", *PAIR, *self.pins, "--by", "Fourth desk",
+                "--follow-up", "1", "Check timing.", "When did it move?", *ACTIONS[:4], "-o", "both.json")
+        shifted = json.loads(self.ok(*args, "--compare-with", "both.json", "--format", "json"))
+        self.assertEqual(shifted["differences"][1]["changes"], ["follow-up number"])
+        self.assertEqual(shifted["differences"][1]["second"]["followup_number"], 2)
+        self.reject_new_file(*args, "--compare-with", "swapped.json")
+        self.reject_new_file(*args, "--compare-with", "both.json", "--expect-comparison-sha256", "0" * 64)
+        self.reject_new_file(*args, "--expect-comparison-sha256", "0" * 64)
+        self.reject_new_file(*args, "--compare-with", "other-return.json")
+        self.reject_new_file(*args, "--compare-with", DECISIONS, "--unselected")
+        self.reject_new_file(*args, "--unselected", "--expect-decision-sha256", "0" * 64)
+
     def test_sender_readback_binds_exact_ordered_returns_and_checked_observation(self):
         packet = self.adjudicate()
         sha = canonical_digest({k:v for k,v in packet.items() if k != "sha256"})
