@@ -199,6 +199,10 @@ def command_line():
                         help="Leave this question unresolved and explain why")
     decide.add_argument("--follow-up", nargs=3, action="append", default=[], metavar=("NUMBER", "REASON", "NEW_QUESTION"),
                         help="Request further review of the same alert with a specific question")
+    views = decision_check.add_mutually_exclusive_group()
+    views.add_argument("--unselected", action="store_true", help="List field checks outside the sender's selections")
+    views.add_argument("--compare-with", metavar="OTHER.json", help="Compare a second decision for the same inputs")
+    decision_check.add_argument("--expect-comparison-sha256", metavar="DIGEST", help="Require the second decision checksum")
     for command in (decision_check, issue, reconcile, resolve, final_check):
         command.add_argument("decision", metavar="DECISIONS.json")
         command.add_argument("--expect-decision-sha256", metavar="DIGEST", help="Require a previously recorded decision checksum")
@@ -407,6 +411,15 @@ def paired_command(args, checked):
         require_digest(args.expect_decision_sha256, record["sha256"], "decision record")
         if args.command == "check-decision":
             model = decision_record.verify_decision(checked, left, right, record)
+            if args.compare_with is not None:
+                other = decision_record.read_decision(args.compare_with)
+                require_digest(args.expect_comparison_sha256, other["sha256"], "second decision record")
+                comparison = decision_record.verify_decision(checked, left, right, other)
+                model = decision_report.compare_decisions(model, comparison)
+            elif args.expect_comparison_sha256 is not None:
+                raise ValueError("Supply --compare-with to check the second decision checksum.")
+            elif args.unselected:
+                model = decision_report.unselected(model)
             write_report(args, model, decision_report)
         elif args.command in ("reconcile-followup", "resolve-followup", "check-resolution"):
             followup_command(args, checked, left, right, record)

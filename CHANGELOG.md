@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Recover unselected reviewer checks and compare two sender decisions, including changes to follow-up numbering.
+
 Inspect an entire bundled receipt by transaction hash and account for every included and excluded log by block.
 
 Find every alert for an event across rules and read the latest matching note in investigation search results.
