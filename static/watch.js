@@ -13,6 +13,7 @@ let lastAlert = null;
 let lastCase = null;
 let casePhrase = "";
 let caseEvent = "";
+let alertEvent = "";
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -132,6 +133,7 @@ function drawWatch(changed) {
     $("case-filters").reset();
     $("group-case").reset();
     casePhrase = caseEvent = "";
+    setAlertEvent("");
     $("seek-start").value = watch.start;
     $("seek-end").value = watch.end;
   }
@@ -170,6 +172,7 @@ async function compareDraft(rule) {
       const result = await api("replace-rule", {...proposal, name, revision:impact.revision});
       $("rule-name").value = "";
       $("inbox-rule").value = "";
+      setAlertEvent("");
       $("inbox-filter").value = $("inbox-linked").value = "";
       await load();
       $("inbox-rule").value = String(result.rule_id);
@@ -255,6 +258,7 @@ async function drawRules() {
       item.append(button("Evaluate this rule", async () => {
         const result = await api("evaluate-rule", {watch_id:watchId, rule_id:rule.id});
         $("inbox-rule").value = String(rule.id);
+        setAlertEvent("");
         $("inbox-filter").value = $("inbox-linked").value = "";
         await load();
         return rule.name + " · " + result.created + " new alerts. Showing this rule’s inbox.";
@@ -322,11 +326,16 @@ async function readWatchPage(path, list, more, append, retry) {
   }
 }
 
+function setAlertEvent(value) {
+  alertEvent = $("alert-event").value = value.trim();
+}
+
 async function drawAlerts(append = false) {
   const query = new URLSearchParams();
   if ($("inbox-filter").value) query.set("status", $("inbox-filter").value);
   if ($("inbox-linked").value) query.set("linked", $("inbox-linked").value);
   if ($("inbox-rule").value) query.set("rule", $("inbox-rule").value);
+  if (alertEvent) query.set("event", alertEvent);
   if (!append) lastAlert = null;
   if (lastAlert) query.set("before", lastAlert);
   const list = $("alerts");
@@ -346,6 +355,12 @@ async function drawAlerts(append = false) {
       el("p", "Block " + row.block_number + " · " + row.direction + " · " + row.raw_amount + " raw " + row.asset),
       el("p", row.event_id, "mono"));
     const actions = el("div", undefined, "actions");
+    actions.append(button("All alerts for this event", async () => {
+      $("inbox-rule").value = $("inbox-filter").value = $("inbox-linked").value = "";
+      setAlertEvent(row.event_id);
+      await drawAlerts();
+      return "Showing all rules and statuses for " + row.event_id + ".";
+    }));
     actions.append(button("Find cases for this event", async () => {
       $("case-filters").reset();
       $("case-event").value = row.event_id;
@@ -398,7 +413,10 @@ async function drawAlerts(append = false) {
 async function drawCases(append = false) {
   const query = new URLSearchParams();
   if (caseEvent) query.set("event", caseEvent);
-  if (casePhrase) query.set("q", casePhrase);
+  if (casePhrase) {
+    query.set("q", casePhrase);
+    query.set("context", "yes");
+  }
   if ($("case-status").value) query.set("status", $("case-status").value);
   if (!append) lastCase = null;
   if (lastCase) query.set("before", lastCase);
@@ -408,6 +426,8 @@ async function drawCases(append = false) {
   for (const row of rows) {
     const item = el("li");
     item.append(button("#" + row.id + " · " + row.title + " · " + row.status, () => selectCase(row.id)));
+    if (row.matched_title) item.append(el("p", "Title matches"));
+    if (row.matched_note) item.append(el("p", "Latest matching note · " + row.matched_note));
     list.append(item);
   }
   lastCase = rows.at(-1)?.id;
@@ -632,6 +652,14 @@ listen("group-case","submit",async () => {
   caseId = saved.id;
   await load();
   return "Opened case #" + caseId + " with " + alert_ids.length + " selected alerts.";
+});
+listen("alert-event-form","submit",async () => {
+  setAlertEvent($("alert-event").value);
+  await drawAlerts();
+});
+listen("clear-alert-event","click",async () => {
+  setAlertEvent("");
+  await drawAlerts();
 });
 listen("inbox-filter","change",() => drawAlerts());
 listen("inbox-linked","change",() => drawAlerts());
