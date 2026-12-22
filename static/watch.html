@@ -76,6 +76,11 @@
         <div class="fields"><label>Rule<select id="inbox-rule"><option value="">All rules</option></select></label>
           <label>Case attachment<select id="inbox-linked"><option value="">Any attachment</option><option value="no">Unattached</option><option value="yes">In a case</option></select></label>
           <label>Status<select id="inbox-filter"><option value="">All alerts</option><option value="new">New</option><option value="reviewed">Reviewed</option><option value="dismissed">Dismissed</option></select></label></div>
+        <form id="alert-event-form" class="fields">
+          <label>Alert event ID<input id="alert-event" type="search" maxlength="180" autocomplete="off"></label>
+          <button type="submit">Filter alerts by event</button>
+          <button type="button" id="clear-alert-event">Clear event</button>
+        </form>
         <p id="selection-count" role="status">0 selected · choose up to 32 alerts</p>
         <div class="actions">
           <label>Selected alert status<select id="group-state"><option value="reviewed">Reviewed</option><option value="dismissed">Dismissed</option><option value="new">New</option></select></label>

@@ -72,7 +72,7 @@ def handle(handler, path, query, write):
             return handler.json(200, reads[action](number))
         if action == "export":
             return handler.json(200, cases.export(number), f"vision-investigation-{number}.json")
-        params = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=4)
+        params = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=5)
         if any(len(values) != 1 for values in params.values()):
             raise ValueError("Specify each filter once.")
         if action == "explain":
@@ -80,7 +80,7 @@ def handle(handler, path, query, write):
                 raise ValueError("Choose one saved event.")
             return handler.json(200, cases.explain_event(number, params["event"][0]))
         if action in {"inbox", "cases"}:
-            allowed = {"before", "status"} | ({"rule", "linked"} if action == "inbox" else {"q", "event"})
+            allowed = {"before", "status", "event"} | ({"rule", "linked"} if action == "inbox" else {"q", "context"})
             if set(params) - allowed:
                 raise ValueError("Unexpected list filter.")
             before = identifier(params["before"][0]) if "before" in params else None
@@ -88,10 +88,12 @@ def handle(handler, path, query, write):
             if action == "inbox":
                 rule = identifier(params["rule"][0]) if "rule" in params else None
                 rows = cases.inbox(number, status, before_id=before, rule_id=rule,
-                                   linked=params.get("linked", [None])[0])
+                                   linked=params.get("linked", [None])[0], event=params.get("event", [None])[0])
             else:
+                if "context" in params and params["context"] != ["yes"]:
+                    raise ValueError("Choose context=yes to see matching notes.")
                 rows = cases.cases(number, before_id=before, status=status, q=params.get("q", [None])[0],
-                                   event=params.get("event", [None])[0])
+                                   event=params.get("event", [None])[0], context="context" in params)
             return handler.json(200, rows)
         if action == "replay":
             start, end = fields(params, "start", "end")

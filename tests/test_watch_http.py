@@ -182,6 +182,40 @@ class WatchHTTP(unittest.TestCase):
         self.assertEqual(self.ok(query + "&before=" + str(cases[1]))[0]["id"], cases[0])
         self.assertEqual(self.call(query + "&event=x")[0], 400)
 
+    def test_match_evidence_and_exact_event_alerts(self):
+        wid = self.watch()
+        for name in ("First", "Second"):
+            self.ok("rule", dict(watch_id=wid, name=name, asset="native", direction="any", min_raw="1"))
+        self.ok("advance", {"watch_id": wid})
+        rows = self.ok(f"inbox/{wid}")
+        event = "fixture:eth:1"
+        expected = [r["id"] for r in rows if r["event_id"] == event]
+        self.assertEqual(len(expected), 2)
+        cid = self.ok("open", dict(alert_id=expected[0], title="Archive"))["id"]
+        for text in ("Early Straße 20%_A", "Last Straße 20%_A", "Unrelated"):
+            self.ok("note", dict(case_id=cid, text=text))
+        query = f"cases/{wid}?q=STRASSE+20%25_a"
+        self.assertNotIn("matched_note", self.ok(query)[0])
+        event_query = f"inbox/{wid}?event={event}"
+        context = query + "&context=yes"
+        self.assertEqual([r["id"] for r in self.ok(event_query)], expected)
+        self.assertEqual([r["id"] for r in self.ok(event_query + "&linked=no")], expected[1:])
+        self.assertEqual([r["id"] for r in self.ok(event_query + f"&before={expected[0]}")], expected[1:])
+        full = event_query + f"&before={expected[0]}&linked=no&status=new&rule=" + str(
+            next(r["rule_id"] for r in rows if r["id"] == expected[1]))
+        self.assertEqual([r["id"] for r in self.ok(full)], expected[1:])
+        self.assertEqual(self.ok(event_query + "0"), [])
+        self.assertEqual(len(self.ok(context + f"&status=open&event={event}&before={cid+1}")), 1)
+        self.assertEqual(self.ok(context)[0]["matched_note"], "Last Straße 20%_A")
+        self.assertFalse(self.ok(context)[0]["matched_title"])
+        title = self.ok(f"cases/{wid}?q=ARCHIVE&context=yes")[0]
+        self.assertTrue(title["matched_title"])
+        self.assertIsNone(title["matched_note"])
+        self.assertEqual(self.ok(context + f"&before={cid}"), [])
+        for path in (event_query + "&event=x", f"inbox/{wid}?event=+", f"cases/{wid}?context=yes",
+                     query + "&context=x", context + "&context=yes"):
+            self.assertEqual(self.call(path)[0], 400)
+
     def test_rule_queue_and_literal_case_search(self):
         wid = self.watch()
         for name in ("First", "Second"):
