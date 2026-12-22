@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Inspect an entire bundled receipt by transaction hash and account for every included and excluded log by block.
+
 Find every alert for an event across rules and read the latest matching note in investigation search results.
 
 Trace queue reversals across saved case exports and reconcile competing decisions on two copies in text or printable HTML.
