@@ -428,9 +428,12 @@ class Casework:
                 # Empty observed blocks advance their own rule cursors too.
                 yield from blocks.items()
 
-    def inbox(self, watch_id, status=None, before_id=None, limit=100, *, rule_id=None, linked=None):
+    def inbox(self, watch_id, status=None, before_id=None, limit=100, *, rule_id=None, linked=None, event=None):
         before_id = _page(before_id, limit)
         where, args = ["a.watch_id=?"], [watch_id]
+        if event is not None:
+            where.append("a.event_id=?")
+            args.append(_text(event, "Event ID", 180))
         if linked is not None:
             _choice(linked, ("yes", "no"), "case attachment")
             where.append("l.case_id IS NOT NULL" if linked == "yes" else "l.case_id IS NULL")
@@ -565,7 +568,7 @@ class Casework:
                 _history(db, case_id, "reopened" if status == "open" else "closed")
             return _case(db, case_id)
 
-    def cases(self, watch_id, before_id=None, limit=100, *, status=None, q=None, event=None):
+    def cases(self, watch_id, before_id=None, limit=100, *, status=None, q=None, event=None, context=False):
         before_id = _page(before_id, limit)
         where, args = ["c.watch_id=?"], [watch_id]
         if event is not None:
@@ -589,8 +592,20 @@ class Casework:
             _scope(db, watch_id)
             if q is not None:
                 db.create_function("casefold", 1, str.casefold)
-            sql = "SELECT c.* FROM watch_cases c WHERE " + " AND ".join(where)
-            return [dict(r) for r in db.execute(sql + " ORDER BY c.id DESC LIMIT ?", (*args, limit))]
+            fields = "c.*"
+            if context:
+                if q is None:
+                    raise ValueError("Search for a title or note to see match context.")
+                fields += """, instr(casefold(c.title), ?) > 0 AS matched_title,
+                    (SELECT h.text FROM case_history h WHERE h.case_id=c.id AND h.action='note'
+                     AND instr(casefold(h.text), ?) > 0 ORDER BY h.id DESC LIMIT 1) AS matched_note"""
+                args = [phrase, phrase, *args]
+            sql = "SELECT " + fields + " FROM watch_cases c WHERE " + " AND ".join(where)
+            rows = [dict(r) for r in db.execute(sql + " ORDER BY c.id DESC LIMIT ?", (*args, limit))]
+            if context:
+                for row in rows:
+                    row["matched_title"] = bool(row["matched_title"])
+            return rows
 
     def detail(self, case_id):
         with self.store.db() as db:
