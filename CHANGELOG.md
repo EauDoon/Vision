@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Reconcile a review shift from saved cases and rank alerts by total waiting time across reopenings.
+
 Preview capped backfills offline and compare how much work remains when saved checkpoints have different widths.
 
 Retry interrupted alert and investigation filters from the first page. Changing filters clears previous selections, while a failed request for older results keeps the rows already loaded.
