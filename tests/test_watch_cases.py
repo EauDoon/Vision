@@ -505,6 +505,38 @@ class WatchCaseTests(unittest.TestCase):
             self.assertEqual((result.returncode, result.stdout), (1, ""))
             self.assertIn("matching coverage", result.stderr)
 
+    def test_review_shift_and_cumulative_waits_offline(self):
+        def instant(second):
+            return f"2026-01-01T00:00:{second:02d}Z"
+
+        with patch("watch_cases.now", return_value=instant(0)):
+            cid, alerts = self.open()
+        aid = alerts[0]["id"]
+        for second, status in [(3, "reviewed"), (4, "dismissed"), (5, "new"), (12, "reviewed")]:
+            with patch("watch_cases.now", return_value=instant(second)):
+                self.work.triage(aid, status)
+        packet = self.work.export(cid)
+        path = self.db_path.with_name("shift.json")
+        path.write_text(json.dumps(packet))
+
+        def run(mode, *extra):
+            return subprocess.run([sys.executable, "watch_cases.py", "--verify", str(path),
+                                   "--report", mode, "--as-of", instant(10), *extra],
+                                  cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True)
+
+        shift = run("shift", "--since", instant(0))
+        waits = run("waits")
+        self.assertEqual((shift.returncode, waits.returncode), (0, 0), shift.stderr + waits.stderr)
+        report = json.loads(shift.stdout)
+        self.assertEqual([report[k] for k in ("opening", "created", "reopened", "decided", "reversed", "closing")],
+                         [1, 0, 1, 1, 1, 1])
+        self.assertEqual([row["kind"] for row in report["changes"]], ["decided", "reversed", "reopened"])
+        self.assertEqual(run("shift", "--since", instant(10)).returncode, 1)
+        self.assertEqual(run("waits", "--since", instant(0)).returncode, 2)
+        row = json.loads(waits.stdout)["alerts"][0]
+        self.assertEqual((row["waiting_seconds"], row["pending_seconds"], row["episodes"]), (8, 5, 2))
+        self.assertEqual(json.loads(path.read_text()), packet)
+
     def test_backlog_tracks_latest_pending_spell_inclusive_ties_and_clock_errors(self):
         from watch_cases import _backlog
         t0, t1 = "2025-01-01T23:59:59Z", "2025-01-02T00:00:00+00:00"

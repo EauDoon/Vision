@@ -1128,6 +1128,61 @@ def _backlog(alerts, as_of):
                 as_of=as_of, counts=counts, not_yet_created=len(alerts) - sum(counts.values()), pending=pending)
 
 
+def _workload(alerts, mode, as_of, since):
+    """Replay only pending intervals, keeping same-second reviews in sequence."""
+    _timestamp(as_of)
+    until = datetime.fromisoformat(as_of.replace("Z", "+00:00"))
+    if mode == "shift":
+        _timestamp(since)
+        start = datetime.fromisoformat(since.replace("Z", "+00:00"))
+        _require(start < until, "Choose a shift start before the cutoff.")
+    changes, waits = [], []
+    closing = 0
+    for alert in alerts:
+        previous = prior_time = pending = None
+        waited = episodes = 0
+        for entry in alert["triage"]:
+            when = datetime.fromisoformat(entry["at"].replace("Z", "+00:00"))
+            _require(prior_time is None or prior_time <= when, "Alert clock moves backwards in triage history.")
+            prior_time = when
+            if when > until:
+                continue
+            state = entry["status"]
+            if state == "new":
+                kind = "created" if previous is None else "reopened"
+                pending = when
+                episodes += 1
+            elif pending is not None:
+                kind = "decided"
+                waited += int((when - pending).total_seconds())
+                pending = None
+            else:
+                kind = "reversed"
+            if mode == "shift" and when > start:
+                changes.append(dict(case_id=alert["case_id"], alert_id=alert["id"], event_id=alert["event_id"],
+                                    transition_id=entry["id"], at=entry["at"], kind=kind, status=state))
+            previous = state
+        if previous is None:
+            continue
+        if mode == "shift":
+            closing += int(pending is not None)
+        else:
+            active = int((until - pending).total_seconds()) if pending is not None else None
+            waits.append(dict(case_id=alert["case_id"], alert_id=alert["id"], event_id=alert["event_id"],
+                              episodes=episodes, waiting_seconds=waited + (active or 0), pending_seconds=active,
+                              status=previous))
+    if mode == "waits":
+        waits.sort(key=lambda row: (-row["waiting_seconds"], row["case_id"], row["alert_id"]))
+        return dict(scope="Time in new status across all spells for currently linked alerts.",
+                    as_of=as_of, not_yet_created=len(alerts) - len(waits), alerts=waits)
+    opening = _backlog(alerts, since)["counts"]["new"]
+    totals = {kind: sum(row["kind"] == kind for row in changes)
+              for kind in ("created", "reopened", "decided", "reversed")}
+    changes.sort(key=lambda row: (row["at"][:19], row["transition_id"]))
+    return dict(scope="Currently linked alerts. Opening excludes changes after the start. Closing includes the cutoff.",
+                since=since, as_of=as_of, opening=opening, closing=closing, changes=changes, **totals)
+
+
 def _rule_overlap(alerts):
     """Measure overlap of the observed event sets without inferring rule equivalence."""
     by_rule, names, owners = {}, {}, {}
@@ -1147,7 +1202,7 @@ def _rule_overlap(alerts):
                 event_count=len(owners), alert_count=len(alerts), rules=rules, pairs=pairs)
 
 
-def _case_report(packets, mode, as_of=None):
+def _case_report(packets, mode, as_of=None, since=None):
     """Combine verified exports only when the watch and observation scope agree."""
     ordered = sorted(packets, key=lambda p: p["case"]["id"])
     cases = [packet["case"] for packet in ordered]
@@ -1171,6 +1226,8 @@ def _case_report(packets, mode, as_of=None):
         report = _response_times(alerts)
     elif mode == "backlog":
         report = _backlog(alerts, as_of)
+    elif mode in ("shift", "waits"):
+        report = _workload(alerts, mode, as_of, since)
     elif mode == "rule-overlap":
         report = _rule_overlap(alerts)
     else:
@@ -1187,12 +1244,15 @@ def main(argv=None):
     parser.add_argument("--with-case", action="append", default=[], metavar="FILE",
                         help="Include another case from the same watch and coverage (up to three).")
     parser.add_argument("--report", choices=("flows", "timeline", "response", "triage", "counterparties", "rework",
-                                            "fixture-context", "fixture-funding", "backlog", "rule-overlap"),
+                                            "fixture-context", "fixture-funding", "backlog", "rule-overlap", "shift", "waits"),
                         help="Review flows, peers, triage, rule overlap or fictional coverage and funding.")
-    parser.add_argument("--as-of", metavar="UTC", help="Inclusive backlog cutoff, e.g. 2026-12-16T00:00:00Z.")
+    parser.add_argument("--as-of", metavar="UTC", help="Inclusive cutoff for backlog, shift or waits.")
+    parser.add_argument("--since", metavar="UTC", help="Exclusive shift start, e.g. 2026-12-16T00:00:00Z.")
     args = parser.parse_args(argv)
-    if (args.report == "backlog") != (args.as_of is not None):
-        parser.error("Use --as-of with --report backlog only. Both are required together.")
+    if (args.report in ("backlog", "shift", "waits")) != (args.as_of is not None):
+        parser.error("Use --as-of with backlog, shift or waits.")
+    if (args.report == "shift") != (args.since is not None):
+        parser.error("Use --since with shift only. Both are required together.")
     if args.with_case and (len(args.with_case) > 3 or args.report is None):
         parser.error("Choose a report and up to three additional cases.")
     try:
@@ -1202,7 +1262,7 @@ def main(argv=None):
         parser.exit(1, "Case verification failed. Check the file, packet checksum and internal evidence.\n")
     if others or args.report not in (None, "flows", "timeline"):
         try:
-            result = _case_report([packet, *others], args.report, args.as_of)
+            result = _case_report([packet, *others], args.report, args.as_of, args.since)
         except ValueError as exc:
             parser.exit(1, f"Cannot combine case evidence. {exc}\n")
         print(json.dumps(result, indent=2))
