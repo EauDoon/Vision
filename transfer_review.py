@@ -249,44 +249,105 @@ def flow_summary(packet):
                 assets=list(assets.values()))
 
 
-def explain_log(number, index):
-    """Explain a block-wide position using the same checked projection as the replay."""
+EXCLUSIONS = (
+    "Receipt failed",
+    "Expected three topics",
+    "Approval signature. No transfer took place in this log.",
+    "Not a Transfer signature",
+    "Vault absent from indexed positions 1 and 2",
+)
+
+
+def _checked_projection():
     projections = {}
     packet = build_packet(projections=projections)
     _complete(packet)
+    return packet, projections
+
+
+def _explain(packet, block, receipt, log):
+    number, index = block["block_number"], log["log_index"]
+    topics = log["topics"]
+    reasons = []
+    if not receipt["status"]:
+        reasons.append(EXCLUSIONS[0])
+    if len(topics) != 3:
+        reasons.append(EXCLUSIONS[1])
+    signature = topics[0] if topics else None
+    labels = ("sender", "recipient")
+    if signature == APPROVAL_SIGNATURE:
+        reasons.append(EXCLUSIONS[2])
+        labels = ("owner", "spender")
+    elif signature != SIGNATURE:
+        reasons.append(EXCLUSIONS[3])
+        labels = ("topic 1", "topic 2")
+    positions = [label for label, topic in zip(labels, topics[1:])
+                 if topic == PADDED_VAULT]
+    if not positions:
+        reasons.append(EXCLUSIONS[4])
+    row = next((r for r in block["observed"]["rows"] if r["log_index"] == index), None)
+    if bool(row) != (not reasons):
+        raise ValueError("Log explanation differs from the checked replay.")
+    return dict(packet_sha256=packet["sha256"], block_number=number, log_index=index,
+                tx_hash=receipt["tx_hash"], receipt_status=receipt["status"],
+                topic=signature, topic_count=len(topics), emitter=log.get("address"),
+                vault_positions=positions, included=bool(row), reasons=reasons, row=row)
+
+
+def explain_log(number, index):
+    """Explain a block-wide position using the same checked projection as the replay."""
+    packet, projections = _checked_projection()
     if number not in projections or index < 0:
         raise ValueError("Choose a bundled block and a nonnegative log index.")
     block = next(b for b in packet["blocks"] if b["block_number"] == number)
     for receipt in projections[number]:
         for log in receipt["logs"]:
-            if log["log_index"] != index:
-                continue
-            topics = log["topics"]
-            reasons = []
-            if not receipt["status"]:
-                reasons.append("Receipt failed")
-            if len(topics) != 3:
-                reasons.append("Expected three topics")
-            signature = topics[0] if topics else None
-            labels = ("sender", "recipient")
-            if signature == APPROVAL_SIGNATURE:
-                reasons.append("Approval signature. No transfer took place in this log.")
-                labels = ("owner", "spender")
-            elif signature != SIGNATURE:
-                reasons.append("Not a Transfer signature")
-                labels = ("topic 1", "topic 2")
-            positions = [label for label, topic in zip(labels, topics[1:])
-                         if topic == PADDED_VAULT]
-            if not positions:
-                reasons.append("Vault absent from indexed positions 1 and 2")
-            row = next((r for r in block["observed"]["rows"] if r["log_index"] == index), None)
-            if bool(row) != (not reasons):
-                raise ValueError("Log explanation differs from the checked replay.")
-            return dict(packet_sha256=packet["sha256"], block_number=number, log_index=index,
-                        tx_hash=receipt["tx_hash"], receipt_status=receipt["status"],
-                        topic=signature, topic_count=len(topics), emitter=log.get("address"),
-                        vault_positions=positions, included=bool(row), reasons=reasons, row=row)
+            if log["log_index"] == index:
+                return _explain(packet, block, receipt, log)
     raise ValueError("Log index is outside the bundled block.")
+
+
+def explain_transaction(tx):
+    """Include every receipt log, even when none count toward the transfer total."""
+    if not HASH.fullmatch(tx):
+        raise ValueError("Choose a complete 0x-prefixed transaction hash.")
+    packet, projections = _checked_projection()
+    for block in packet["blocks"]:
+        number = block["block_number"]
+        for receipt in projections[number]:
+            if receipt["tx_hash"].lower() == tx.lower():
+                logs = [_explain(packet, block, receipt, log) for log in receipt["logs"]]
+                return dict(packet_sha256=packet["sha256"], scope=packet["scope"], block_number=number,
+                            tx_hash=receipt["tx_hash"], receipt_status=receipt["status"],
+                            included=sum(r["included"] for r in logs), logs=logs)
+    raise ValueError("Transaction absent from the three bundled blocks.")
+
+
+def coverage_report():
+    """Assign every position to exactly one bucket using the first unmet condition."""
+    packet, projections = _checked_projection()
+    blocks = []
+    for block in packet["blocks"]:
+        number = block["block_number"]
+        groups = {label: dict(reason=label, count=0, example_log_index=None)
+                  for label in (*EXCLUSIONS, "Included")}
+        receipts = projections[number]
+        for receipt in receipts:
+            for log in receipt["logs"]:
+                detail = _explain(packet, block, receipt, log)
+                group = groups["Included" if detail["included"] else detail["reasons"][0]]
+                if not group["count"]:
+                    group["example_log_index"] = detail["log_index"]
+                group["count"] += 1
+        if (sum(g["count"] for g in groups.values()) != block["coverage"]["logs"] or
+                groups["Included"]["count"] != block["observed"]["count"]):
+            raise ValueError("Log breakdown differs from the checked replay.")
+        blocks.append(dict(block_number=number, status=block["status"], receipts=len(receipts),
+                           empty_receipts=sum(not r["logs"] for r in receipts),
+                           failed_receipts=sum(not r["status"] for r in receipts),
+                           logs=block["coverage"]["logs"], groups=list(groups.values())))
+    return dict(packet_sha256=packet["sha256"], scope=packet["scope"], blocks=blocks,
+                method="Each log appears once, under its first exclusion in the order shown or Included.")
 
 
 def _unique_fields(pairs):
@@ -303,12 +364,18 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--verify", type=Path, metavar="FILE", help="Verify a downloaded packet offline.")
     mode.add_argument("--flows", action="store_true", help="Summarize verified transfers by contract and address.")
+    mode.add_argument("--transaction", metavar="TX_HASH", help="Explain every log in one bundled receipt.")
+    mode.add_argument("--coverage", action="store_true", help="Account for every log by its first exclusion or inclusion.")
     mode.add_argument("--explain-log", type=int, nargs=2, metavar=("BLOCK", "INDEX"),
                       help="Explain an included or excluded receipt log in the bundled projection.")
     args = parser.parse_args()
     try:
         if args.flows:
             print(encode(flow_summary(build_packet())))
+        elif args.transaction is not None:
+            print(encode(explain_transaction(args.transaction)))
+        elif args.coverage:
+            print(encode(coverage_report()))
         elif args.explain_log:
             print(encode(explain_log(*args.explain_log)))
         elif args.verify is None:
