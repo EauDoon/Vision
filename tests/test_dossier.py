@@ -148,6 +148,47 @@ class Dossier(unittest.TestCase):
         self.assertEqual(treasury, {"native:ETH": "2625000000000000000", TOKEN: "-12000000"})
         self.assertEqual(len(list(csv.DictReader(io.StringIO(peer_csv(self.packet(dataset="live")))))), 0)
 
+    def test_direction_scope_and_transaction_export(self):
+        first = next(sample_events())
+        with self.store.db() as db:
+            for key, source, target, token, amount in [
+                ("fee", A, TREASURY, None, "7"), ("self", A, A, None, "19"),
+                ("unit", A, TREASURY, TOKEN, "42")]:
+                self.store.insert_event(db, "synthetic", dict(first, id=key, from_address=source,
+                                        to_address=target, contract=token, raw_amount=amount))
+        with VisionServer(0, self.store) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                def get(path, status=200):
+                    with closing(http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)) as conn:
+                        conn.request("GET", path)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, status)
+                        return response.read().decode()
+
+                scope = "?tx=" + first["tx_hash"]
+                rows = list(csv.DictReader(io.StringIO(get("/dossier-transactions.csv" + scope))))
+                self.assertEqual(len(rows), 2)
+                by_asset = {r["asset_id"]: r for r in rows}
+                self.assertEqual(by_asset[TOKEN]["raw_net"], "-42")
+                self.assertEqual(by_asset["native:ETH"]["raw_net"], "2499999999999999993")
+                self.assertEqual(by_asset["native:ETH"]["raw_self"], "19")
+                with patch("dossier.LIMIT", 2):
+                    query = scope + "&direction=out"
+                    data = json.loads(get("/dossier.json" + query))
+                    self.assertEqual([e["id"] for e in data["events"]], ["fee", "unit"])
+                    self.assertEqual(data["direction"], "out")
+                    self.assertIn("All directions", get("/dossier" + query))
+                    self.assertIn("direction=out", get("/dossier" + query))
+                    self.assertEqual(len(get("/dossier-transactions.csv" + query).splitlines()), 3)
+                    self.assertEqual(len(json.loads(get("/dossier.json" + scope + "&direction=self"))["events"]), 1)
+                get("/dossier.json?direction=x", 400)
+                get("/dossier.json?direction=in&direction=out", 400)
+            finally:
+                server.shutdown()
+                thread.join()
+
     def test_directions_self_and_transaction(self):
         row=next(sample_events())
         with self.store.db() as db:

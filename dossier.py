@@ -16,8 +16,8 @@ BOUNDARY = ("Indexed transfer flows only. Net observed flow is not a balance, sp
 
 
 def parse_scope(params):
-    if set(params) - {"address", "dataset", "start", "end", "peer", "asset", "tx", "day"} or any(len(v) != 1 for v in params.values()):
-        raise ValueError("Use one value for each address, dataset, start, end, peer, asset, tx and day.")
+    if set(params) - {"address", "dataset", "start", "end", "peer", "asset", "tx", "day", "direction"} or any(len(v) != 1 for v in params.values()):
+        raise ValueError("Use one value for each address, dataset, start, end, peer, asset, tx, day and direction.")
     def get(k, default):
         return params.get(k, [default])[0]
     address = normalize_address(get("address", DEMO_ADDRESS).strip())
@@ -50,7 +50,10 @@ def parse_scope(params):
                 raise ValueError
         except ValueError:
             raise ValueError("Use a UTC calendar day in YYYY-MM-DD form.") from None
-    return address, ds, *bounds, peer or None, asset or None, tx.lower() or None, day or None
+    direction = get("direction", "")
+    if direction not in ("", "in", "out", "self"):
+        raise ValueError("Choose incoming, outgoing or self transfers.")
+    return address, ds, *bounds, peer or None, asset or None, tx.lower() or None, day or None, direction or None
 
 
 def coverage(intervals, first, last):
@@ -69,13 +72,13 @@ def coverage(intervals, first, last):
     return gaps
 
 
-def build(store, address, dataset, start, end, peer=None, asset=None, tx=None, day=None):
+def build(store, address, dataset, start, end, peer=None, asset=None, tx=None, day=None, direction=None):
     with store.db() as db:
         db.execute("BEGIN")
-        return _snapshot(db, address, dataset, start, end, peer, asset, tx, day)
+        return _snapshot(db, address, dataset, start, end, peer, asset, tx, day, direction)
 
 
-def _snapshot(db, address, dataset, start, end, peer=None, asset=None, tx=None, day=None):
+def _snapshot(db, address, dataset, start, end, peer=None, asset=None, tx=None, day=None, movement=None):
     lo,hi = 0 if start is None else start, 2**53-1 if end is None else end
     # Apply all filters before the limit, even on a busy address.
     if peer is None:
@@ -84,6 +87,12 @@ def _snapshot(db, address, dataset, start, end, peer=None, asset=None, tx=None, 
     else:
         match = "(from_address=? AND to_address=?) OR (from_address=? AND to_address=?)"
         parties = (address, peer, peer, address)
+    if movement:
+        conditions = {"in": "to_address=? AND from_address IS NOT ?",
+                      "out": "from_address=? AND to_address IS NOT ?",
+                      "self": "from_address=? AND to_address=?"}
+        match = f"({match}) AND ({conditions[movement]})"
+        parties = (*parties, address, address)
     asset_clause = ""
     if asset == "native:ETH":
         asset_clause = "AND contract IS NULL"
@@ -136,6 +145,8 @@ def _snapshot(db, address, dataset, start, end, peer=None, asset=None, tx=None, 
         packet["tx"] = tx
     if day is not None:
         packet["day"] = day
+    if movement:
+        packet["direction"] = movement
     return {**packet,"sha256":digest(packet)}
 
 
@@ -168,17 +179,26 @@ def peer_csv(packet):
 
 def daily_csv(packet):
     """One row per observed UTC day and asset. Self transfers do not affect net."""
+    return _flow_csv(packet, "day_utc", lambda row: row["timestamp"][:10])
+
+
+def transaction_csv(packet):
+    """Reconcile all matching legs per transaction without combining assets."""
+    return _flow_csv(packet, "tx_hash", lambda row: row["tx_hash"])
+
+
+def _flow_csv(packet, column, key):
     totals = defaultdict(Counter)
     for event in packet["events"]:
-        group = totals[event["timestamp"][:10], event["asset_id"]]
+        group = totals[key(event), event["asset_id"]]
         group["events"] += 1
         group[event["direction"]] += int(event["raw_amount"])
     out = StringIO(newline="")
     writer = csv.writer(out)
-    writer.writerow(("dataset", "address", "day_utc", "asset_id", "events",
+    writer.writerow(("dataset", "address", column, "asset_id", "events",
                      "raw_in", "raw_out", "raw_self", "raw_net"))
-    for (day, asset), row in sorted(totals.items()):
-        writer.writerow((packet["dataset"], packet["address"], day, asset, row["events"],
+    for (value, asset), row in sorted(totals.items()):
+        writer.writerow((packet["dataset"], packet["address"], value, asset, row["events"],
                          row["in"], row["out"], row["self"], row["in"] - row["out"]))
     return out.getvalue()
 
@@ -195,7 +215,7 @@ def render(p):
                 ''.join('<th scope="col">'+e(k)+'</th>' for k in headers)+'</tr></thead><tbody>'+
                 ''.join('<tr>'+''.join(cell(x, first_link if i == 0 else None) for i,x in enumerate(row))+'</tr>' for row in rows)+
                 '</tbody></table></div></section>')
-    scope = {k:p[k] for k in ("address","dataset","start","end","peer","asset","tx","day") if p.get(k) is not None}
+    scope = {k:p[k] for k in ("address","dataset","start","end","peer","asset","tx","day","direction") if p.get(k) is not None}
     peer, asset = p.get("peer"), p.get("asset")
     url = urlencode(scope)
     def peer_link(value):
@@ -207,11 +227,15 @@ def render(p):
     def day_link(value):
         return "/dossier?" + urlencode({**scope, "day": value})
     links = []
-    for key, label in (("peer", "All counterparties"), ("asset", "All assets"), ("tx", "All transactions"), ("day", "All days")):
+    for key, label in (("peer", "All counterparties"), ("asset", "All assets"), ("tx", "All transactions"), ("day", "All days"),
+                       ("direction", "All directions")):
         if key in scope:
             query = urlencode({k:v for k,v in scope.items() if k != key})
             links.append('<a href="/dossier?'+e(query)+'">'+label+'</a>')
     clear = '<p>'+' · '.join(links)+' · Scan coverage applies to the original address.</p>' if links else ""
+    options = ''.join('<option value="' + value + '"' + (' selected' if p.get("direction", "") == value else '')
+                      + '>' + label + '</option>' for value, label in
+                      [("", "All directions"), ("in", "Incoming"), ("out", "Outgoing"), ("self", "Self only")])
     selected=lambda ds: " selected" if p["dataset"]==ds else ""
     html = ('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
             '<title>Address dossier · Vision</title><link rel="stylesheet" href="/static/dossier.css"><main>'
@@ -221,6 +245,7 @@ def render(p):
             '<label>Asset (optional)<input name="asset" placeholder="Contract or native:ETH" value="'+e(asset or "")+'"></label>'
             '<label>Transaction hash (optional)<input name="tx" value="'+e(p.get("tx", ""))+'"></label>'
             '<label>UTC day (optional)<input type="date" name="day" value="'+e(p.get("day", ""))+'"></label>'
+            '<label>Direction<select name="direction">'+options+'</select></label>'
             '<label>Evidence source<select name="dataset"><option value="synthetic"'+selected("synthetic")+'>Synthetic sample</option>'
             '<option value="live"'+selected("live")+'>Locally indexed chain</option></select></label>'
             +''.join('<label>'+k.capitalize()+' block<input type="number" min="0" step="1" name="'+k+'" value="'+
@@ -228,6 +253,7 @@ def render(p):
             '<button>Build dossier</button></form>'+clear+'<h2>'+e(p["dataset"].upper())+' · '+str(len(p["events"]))+
             ' transfers / '+str(len(p["transactions"]))+' transactions</h2><p><a href="/dossier.json?'+e(url)+
             '">Download evidence JSON</a> · <a href="/dossier.csv?'+e(url)+'">Download transfer CSV</a> · '
+            '<a href="/dossier-transactions.csv?'+e(url)+'">Download transaction totals by asset (CSV)</a> · '
             '<a href="/dossier-days.csv?'+e(url)+'">Download daily flows by asset (CSV)</a> · '
             '<a href="/dossier-peers.csv?'+e(url)+'">Download peer totals by asset (CSV, excludes self-transfers)</a></p>')
     html += table('Token flows (raw units)',('Asset','In','Out','Self','Net observed'),
