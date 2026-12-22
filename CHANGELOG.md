@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Trace temporary row changes across saved captures and locate the files where two providers disagree or lack comparable evidence.
+
 Reconcile a review shift from saved cases and rank alerts by total waiting time across reopenings.
 
 Preview capped backfills offline and compare how much work remains when saved checkpoints have different widths.
