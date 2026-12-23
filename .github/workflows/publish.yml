@@ -1,0 +1,47 @@
+name: Publish the replay report
+
+# Manual only. Run it after a change to static/replay reaches main.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-replay
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          persist-credentials: false
+      - name: Check out the published site
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: gh-pages
+          path: site
+      - name: Build and verify the report
+        working-directory: source
+        run: |
+          python3 publish_report.py --output "$RUNNER_TEMP/report"
+          python3 replay_compare.py --verify "$RUNNER_TEMP/report/packet.json"
+      - name: Update the site
+        working-directory: site
+        run: |
+          # The v1.2 archive and .nojekyll live only on this branch. Copy over them, never delete.
+          cp "$RUNNER_TEMP"/report/* .
+          git add --all
+          if git diff --cached --quiet; then
+            echo "The published report already matches main."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Publish the replay report from ${GITHUB_SHA::12}"
+          git push origin HEAD:gh-pages
