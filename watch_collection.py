@@ -51,7 +51,7 @@ def _ranges(heights):
 def _bounds(start, end):
     if (type(start) is not int or type(end) is not int or not 0 <= start <= end < 2**53-1
             or end - start >= 128):
-        raise ValueError("Choose an inclusive range of 1–128 non-negative blocks.")
+        raise ValueError("Choose an inclusive range of 1 to 128 non-negative blocks.")
 
 
 def _fixture_hash(height):
@@ -92,7 +92,7 @@ class Collection:
     @staticmethod
     def _name(name):
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80 or not name.strip().isprintable():
-            raise ValueError("Use a watch name of 1–80 printable characters.")
+            raise ValueError("Use a watch name of 1 to 80 printable characters.")
         return name.strip()
 
     @staticmethod
@@ -107,7 +107,7 @@ class Collection:
         address = normalize_address(address)
         _bounds(start, end)
         if source == "synthetic" and (address != DEMO_ADDRESS or start < FIXTURE_START or end > FIXTURE_END):
-            raise ValueError("Synthetic watches use the sample address and blocks 1100000–1100007.")
+            raise ValueError("Synthetic watches use the sample address and blocks 1100000 to 1100007.")
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             self._check_capacity(db)
@@ -186,7 +186,7 @@ class Collection:
 
     def schedule(self, watch_id, interval_seconds):
         if type(interval_seconds) is not int or (interval_seconds != 0 and not 60 <= interval_seconds <= 86400):
-            raise ValueError("Disable with zero or choose a 60–86400 second interval.")
+            raise ValueError("Disable with zero or choose a 60 to 86400 second interval.")
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             watch = self._watch(db, watch_id)

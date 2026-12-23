@@ -1,9 +1,9 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const state = {status:null, searchSerial:0, labelSerial:0, caseSerial:0, query:null, snapshot:null, sourceButton:null, trail:[]};
-const text = (tag,value,className) => { const el=document.createElement(tag); el.textContent=value == null ? '—' : String(value); if(className) el.className=className; return el; };
-const short = value => typeof value==='string' && value.length>23 ? value.slice(0,10)+'…'+value.slice(-8) : value || '—';
-const display = value => typeof value==='object' ? JSON.stringify(value) : String(value ?? '—');
+const text = (tag,value,className) => { const el=document.createElement(tag); el.textContent=value == null ? 'Unavailable' : String(value); if(className) el.className=className; return el; };
+const short = value => typeof value==='string' && value.length>23 ? value.slice(0,10)+'…'+value.slice(-8) : value || 'None';
+const display = value => typeof value==='object' ? JSON.stringify(value) : String(value ?? 'Unavailable');
 function notice(message,error=false){$('notice').hidden=false;$('notice').textContent=message;$('notice').classList.toggle('error',error);}
 async function request(path,body){const options={headers:{'Accept':'application/json'}};if(body!==undefined){options.method='POST';options.headers['Content-Type']='application/json';options.body=JSON.stringify(body);}const response=await fetch(path,options);let data;try{data=await response.json();}catch{throw new Error('The server returned an unreadable response. Please try again.');}if(!response.ok)throw new Error(typeof data.error==='string'?data.error:typeof data.message==='string'?data.message:'Request failed ('+response.status+').');return data;}
 async function busy(button, action) {
@@ -20,8 +20,11 @@ async function busy(button, action) {
     button.textContent = label;
   }
 }
-function badge(dataset){const known=['synthetic','live','reference'].includes(dataset)?dataset:'unclassified';return text('span',known.toUpperCase(),'pill '+known);}
-function amount(event){try{if(!/^\d+$/.test(String(event.raw_amount)))return 'Invalid amount';const raw=String(event.raw_amount);if(!Number.isInteger(event.decimals)||event.decimals<0||event.decimals>36)return raw+' raw units';const padded=raw.padStart(event.decimals+1,'0');const whole=event.decimals?padded.slice(0,-event.decimals):padded;const fraction=event.decimals?padded.slice(-event.decimals).replace(/0+$/,''):'';return whole+(fraction?'.'+fraction:'')+' '+(event.asset==='ETH'?'ETH':short(event.asset));}catch{return 'Unresolved';}}
+const badgeText = {synthetic: 'Synthetic', live: 'Live', reference: 'Reference', unclassified: 'Unclassified'};
+function badge(dataset) {
+  const kind = badgeText[dataset] ? dataset : 'unclassified';
+  return text('span', badgeText[kind], 'pill ' + kind);
+}
 function cell(value, className) {
   const el = text('td', value, className);
   el.setAttribute('role', 'cell');
@@ -46,26 +49,76 @@ function sourceButton(event) {
   return button;
 }
 
+function party(address, live) {
+  if (!address) return text('span', 'No recipient');
+  const known = VisionFormat.label(address, live);
+  const button = text('button', known ? known.name : '', 'party');
+  button.type = 'button';
+  button.title = 'Search ' + address;
+  button.setAttribute('aria-label', 'Search ' + (known ? known.name + ' ' : '') + address);
+  button.append(text('code', short(address)));
+  button.addEventListener('click', () => {
+    resetLedgerFilters();
+    $('query').value = address;
+    search(address);
+    $('query').focus();
+  });
+  return button;
+}
+
 function transferRow(event) {
   const row = document.createElement('tr');
   row.setAttribute('role', 'row');
+  const live = event.dataset === 'live';
   const kind = {native_transfer:'ETH transfer', erc20_transfer:'ERC-20 transfer'}[event.kind] || event.kind || 'Transfer';
   const activity = cell(kind, 'activity');
-  activity.append(text('small', event.timestamp || 'Time unavailable'), badge(event.dataset));
-  const value = cell(amount(event), 'amount');
-  if (event.decimals == null) value.append(text('small', 'Decimals unverified'));
+  const when = text('small', VisionFormat.time(event.timestamp));
+  when.title = event.timestamp || '';
+  activity.append(when, badge(event.dataset));
+  const shown = VisionFormat.amount(event.raw_amount, {...event, live});
+  const value = cell(shown.text, 'amount');
+  if (shown.note) value.append(text('small', shown.note));
+  const account = exactAddress(state.query);
+  if (account && (event.from_address === account || event.to_address === account)) {
+    const [name, style] = event.from_address === event.to_address ? ['Self', ''] :
+      event.to_address === account ? ['In', 'flow-in'] : ['Out', 'flow-out'];
+    const line = document.createElement('div');
+    line.append(text('span', name, 'pill ' + style));
+    value.append(line);
+  }
   const route = cell('', 'route');
   for (const [label, address] of [['From', event.from_address], ['To', event.to_address]]) {
     const line = document.createElement('div');
-    const code = text('code', short(address));
-    code.title = address || '';
-    line.append(text('span', label), code);
+    line.append(text('span', label), party(address, live));
     route.append(line);
   }
   const evidence = cell('', 'evidence');
-  evidence.append(sourceButton(event), text('small', 'Block ' + (event.block_number ?? '—')));
+  evidence.append(sourceButton(event), text('small', 'Block ' + (event.block_number ?? 'unavailable')));
   row.append(activity, value, route, evidence);
   return row;
+}
+
+function exactAddress(query) {
+  const value = (query || '').trim().toLowerCase().replace(/^eip155:1:/, '');
+  return /^0x[0-9a-f]{40}$/.test(value) ? value : null;
+}
+
+// The address summary names what the label directory knows and links onward.
+function renderAddress(data, query) {
+  const address = exactAddress(query);
+  $('address-panel').hidden = !address;
+  if (!address) return;
+  const events = data.events || [];
+  const live = data.dataset ? data.dataset === 'live'
+    : events.length ? events.some(event => event.dataset === 'live') : !VisionFormat.label(address, false);
+  const known = VisionFormat.label(address, live);
+  $('address-name').textContent = known ? known.name : 'Unlabeled address';
+  $('address-value').textContent = address;
+  $('address-source').textContent = known
+    ? (live ? 'Label source: ' : 'Fictional label: ') + known.source + '. A label does not identify an owner.'
+    : 'No label in this directory. That says nothing about who controls the address.';
+  $('open-dossier').href = '/dossier?' + new URLSearchParams({address, dataset: live ? 'live' : 'synthetic'});
+  $('watch-address').href = '/watch/?' + new URLSearchParams({address, source: live ? 'rpc' : 'synthetic'});
 }
 
 let failedSearch = null;
@@ -86,6 +139,7 @@ function clearLedger() {
   $('identifier-box').hidden = true;
   $('identifiers').replaceChildren();
   $('no-events').hidden = true;
+  $('address-panel').hidden = true;
   $('export-search').hidden = true;
   $('next-page').hidden = $('previous-page').hidden = true;
   $('coverage').classList.remove('error');
@@ -94,6 +148,7 @@ function clearLedger() {
 function renderEvents(data, query) {
   state.query = query;
   state.snapshot = data;
+  renderAddress(data, query);
   const events = data.events || [];
   const count = events.length;
   const page = data.truncated || state.trail.length ? 'Page ' + (state.trail.length + 1) + ' · ' : '';
@@ -134,6 +189,13 @@ const ledgerFilters = ['start', 'end', 'direction', 'peer', 'asset', 'min_raw', 
 function resetLedgerFilters() {
   $('ledger-source').value = '';
   for (const key of ledgerFilters) $('ledger-' + key).value = '';
+  countFilters();
+}
+
+function countFilters() {
+  const active = ledgerFilters.filter(key => key !== 'order' && $('ledger-' + key).value.trim()).length;
+  $('filter-count').textContent = active;
+  $('filter-count').hidden = !active;
 }
 
 function searchParams(query, after) {
@@ -155,7 +217,7 @@ async function search(query, trail = []) {
   $('ledger-table').setAttribute('aria-busy', 'true');
   const params = searchParams(query, trail.at(-1));
   try {
-    const data = await request('/api/search?' + params);
+    const [data] = await Promise.all([request('/api/search?' + params), directoryLoaded]);
     if (serial === state.searchSerial) state.params = params;
     if (serial !== state.searchSerial) return;
     state.trail = trail;
@@ -305,18 +367,22 @@ async function loadTransferReview() {
   }
 }
 
-async function loadCase(){const serial=++state.caseSerial;const data=await request('/api/case');if(serial!==state.caseSerial)return;const r=data.result||{};const currency=r.currency||'illustrative units';$('case-state').textContent=r.status||'Unresolved';$('case-summary').replaceChildren(metric('Reconstructed gains',r.totals?.realized_gains??'Blocked',currency+' · fictional FIFO example'),metric('Reconstructed income',r.totals?.income??'Blocked',currency+' · separate category'),metric('Gains difference',r.differences?.realized_gains??'Blocked','Reconstructed minus declared · not tax due'));$('case-facts').replaceChildren();const facts={'Case':r.case_id,'Rule pack':r.pack?`${r.pack.id} / ${r.pack.version}`:'—','Period':r.period?`${r.period.start} to ${r.period.end}`:'—','Income difference':r.differences?.income,'Evidence hash':r.evidence_hash};for(const [key,value]of Object.entries(facts))$('case-facts').append(text('dt',key),text('dd',display(value)));$('case-issues').replaceChildren();for(const issue of [...(Array.isArray(r.issues)?r.issues:[]),...(Array.isArray(r.limitations)?r.limitations:[])])$('case-issues').append(text('p',display(issue),'fine'));$('case-json').textContent=JSON.stringify(data,null,2);if(data.review){$('review-result').textContent=`Last review: ${data.review.decision} · ${data.review.at}\n${data.review.note}`;}else{$('review-result').textContent='No research review recorded yet.';}}
+async function loadCase(){const serial=++state.caseSerial;const data=await request('/api/case');if(serial!==state.caseSerial)return;const r=data.result||{};const currency=r.currency||'illustrative units';$('case-state').textContent=r.status||'Unresolved';$('case-summary').replaceChildren(metric('Reconstructed gains',r.totals?.realized_gains??'Blocked',currency+' · fictional FIFO example'),metric('Reconstructed income',r.totals?.income??'Blocked',currency+' · separate category'),metric('Gains difference',r.differences?.realized_gains??'Blocked','Reconstructed minus declared · not tax due'));$('case-facts').replaceChildren();const facts={'Case':r.case_id,'Rule pack':r.pack?`${r.pack.id} / ${r.pack.version}`:'None','Period':r.period?`${VisionFormat.date(r.period.start)} to ${VisionFormat.date(r.period.end)}`:'None','Income difference':r.differences?.income,'Evidence hash':r.evidence_hash};for(const [key,value]of Object.entries(facts))$('case-facts').append(text('dt',key),text('dd',display(value)));$('case-issues').replaceChildren();for(const issue of [...(Array.isArray(r.issues)?r.issues:[]),...(Array.isArray(r.limitations)?r.limitations:[])])$('case-issues').append(text('p',display(issue),'fine'));$('case-json').textContent=JSON.stringify(data,null,2);if(data.review){$('review-result').textContent=`Last review: ${data.review.decision} · ${VisionFormat.time(data.review.at)}\n${data.review.note}`;}else{$('review-result').textContent='No research review recorded yet.';}}
+// Names and decimals only improve the display. A ledger without them stays exact.
+const directoryLoaded = request('/api/labels').then(data => VisionFormat.setDirectory(data.labels), () => {});
+
 async function refreshStatus() {
   const status = await request('/api/status');
   state.status = status;
-  $('version').textContent = 'VISION / ' + (status.version || '2.9');
+  $('version').textContent = status.version || '';
   $('connection').textContent = status.rpc_configured ? 'RPC configured' : 'RPC not configured';
+  $('rpc-command').hidden = status.rpc_configured;
   for (const key of ['events', 'labels', 'crawls']) {
     $('count-' + key).textContent = Number.isInteger(status.counts?.[key]) ? String(status.counts[key]) : 'Unknown';
   }
   $('rpc-help').textContent = status.rpc_configured
     ? 'Imports use the server’s RPC provider. The provider receives the address you enter.'
-    : 'Import unavailable. Configure VISION_RPC_URL on the server, restart it and reload this page. Local search is available.';
+    : 'Import unavailable without a provider. Local search still works. To read real blocks, stop Vision and start it with the keyless public endpoint below, or set VISION_RPC_URL to your own.';
   $('crawl-button').disabled = !status.rpc_configured;
 }
 
@@ -331,6 +397,8 @@ function changeView(event) {
     if (active) el.setAttribute('aria-current', 'page');
     else el.removeAttribute('aria-current');
   });
+  const rail = document.querySelector('.sidebar nav');
+  rail.scrollLeft = rail.querySelector('.active').offsetLeft - 12;
   const title = section.querySelector('h1');
   document.title = title.textContent + ' · Vision';
   if (event) {
@@ -398,7 +466,7 @@ $('crawl-form').addEventListener('submit', event => {
       const searchAtStart = state.searchSerial;
       const result = await request('/api/crawl', payload);
       output.textContent = 'Indexed ' + (result.events ?? 0) + ' events from blocks ' + result.from_block +
-        '–' + result.to_block + '. ' + (result.coverage || 'Coverage applies to this window.');
+        ' to ' + result.to_block + '. ' + (result.coverage || 'Coverage applies to this window.');
       if (state.searchSerial === searchAtStart) {
         resetLedgerFilters();
         $('query').value = address;
@@ -449,6 +517,7 @@ $('retry-search').addEventListener('click', () => {
 });
 
 function updateExportAvailability() {
+  countFilters();
   $('retry-search').hidden = !canRetrySearch();
   if (state.query === null) return;
   const edited = searchParams($('query').value.trim(), state.snapshot?.after) !== state.params;
@@ -462,11 +531,32 @@ function updateExportAvailability() {
 }
 $('query').addEventListener('input', updateExportAvailability);
 for (const key of ledgerFilters) $('ledger-' + key).addEventListener('input', updateExportAvailability);
+$('copy-address').addEventListener('click', async () => {
+  const button = $('copy-address');
+  try {
+    await navigator.clipboard.writeText($('address-value').textContent);
+    button.textContent = 'Copied';
+  } catch {
+    button.textContent = 'Copy blocked by browser';
+  }
+  setTimeout(() => { button.textContent = 'Copy address'; }, 1600);
+});
 $('ledger-reset').addEventListener('click', () => {
   resetLedgerFilters();
   search($('query').value.trim());
 });
 $('ledger-source').addEventListener('change', () => search($('query').value.trim()));
+$('ledger-order').addEventListener('change', () => {
+  // Raw amounts only rank inside one asset, so ask for it instead of failing.
+  if ($('ledger-order').value === 'largest' && !$('ledger-asset').value.trim()) {
+    $('filter-panel').open = true;
+    $('export-help').hidden = false;
+    $('export-help').textContent = 'Largest first compares one asset. Enter it under Filters, then apply.';
+    $('ledger-asset').focus();
+    return;
+  }
+  search($('query').value.trim());
+});
 $('next-page').addEventListener('click', () => {
   if (state.snapshot?.next_after) search(state.query, [...state.trail, state.snapshot.next_after]);
 });
@@ -500,7 +590,9 @@ $('export-search').addEventListener('click', event => busy(event.currentTarget, 
 }));
 window.addEventListener('hashchange', changeView);
 changeView();
-search('');
+const linked = new URLSearchParams(location.search).get('q') || '';
+$('query').value = linked;
+search(linked);
 refreshStatus().catch(() => {
   $('connection').textContent = 'Index status unavailable';
   $('rpc-help').textContent = 'Could not check the RPC configuration. Reload to check import availability.';

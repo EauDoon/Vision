@@ -10,13 +10,15 @@ class PublicAssetPolicy(unittest.TestCase):
     # Expected public surface is independent of the server's route table.
     routes = {
         "/": "index.html", "/index.html": "index.html", "/watch/": "watch.html",
+        "/favicon.svg": "replay/favicon.svg", "/favicon.ico": "replay/favicon.svg",
         **{"/static/" + name: name for name in (
-            "app.js", "style.css", "dossier.css", "report.html", "report.css",
+            "app.js", "format.js", "style.css", "dossier.css", "report.html", "report.css",
             "report-figure.svg", "watch.js", "watch.css",
         )},
         "/replay/": "replay/index.html",
         **{"/replay/" + name: "replay/" + name for name in (
             "index.html", "review.js", "atlas.html", "atlas.css", "atlas.js", "style.css",
+            "favicon.svg",
         )},
     }
     formats = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",

@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from chain import ChainError, crawl, normalize_address
 import dossier
+from dossier_page import error_page
 import replay_compare
 import watch_http
 from watch_collection import Collection
@@ -22,7 +23,7 @@ VERSION = "2.9.0"
 STATIC = Path(__file__).resolve().parent / "static"
 FILES = {"/":("index.html","text/html; charset=utf-8"),"/index.html":("index.html","text/html; charset=utf-8"),
          "/static/app.js":("app.js","text/javascript; charset=utf-8"),"/static/style.css":("style.css","text/css; charset=utf-8")}
-for asset, mime in (("dossier.css", "text/css; charset=utf-8"), ("report.html", "text/html; charset=utf-8"), ("report.css", "text/css; charset=utf-8"), ("report-figure.svg", "image/svg+xml")):
+for asset, mime in (("format.js", "text/javascript; charset=utf-8"), ("dossier.css", "text/css; charset=utf-8"), ("report.html", "text/html; charset=utf-8"), ("report.css", "text/css; charset=utf-8"), ("report-figure.svg", "image/svg+xml")):
     FILES["/static/" + asset] = (asset, mime)
 for route, asset, mime in (
     ("/replay/", "replay/index.html", "text/html; charset=utf-8"),
@@ -32,6 +33,9 @@ for route, asset, mime in (
     ("/replay/atlas.css", "replay/atlas.css", "text/css; charset=utf-8"),
     ("/replay/atlas.js", "replay/atlas.js", "text/javascript; charset=utf-8"),
     ("/replay/style.css", "replay/style.css", "text/css; charset=utf-8"),
+    ("/replay/favicon.svg", "replay/favicon.svg", "image/svg+xml"),
+    ("/favicon.svg", "replay/favicon.svg", "image/svg+xml"),
+    ("/favicon.ico", "replay/favicon.svg", "image/svg+xml"),
 ):
     FILES[route] = (asset, mime)
 FILES.update({
@@ -39,6 +43,10 @@ FILES.update({
     "/static/watch.js": ("watch.js", "text/javascript; charset=utf-8"),
     "/static/watch.css": ("watch.css", "text/css; charset=utf-8"),
 })
+DOSSIER = {"/dossier", "/dossier.json", "/dossier.csv", "/dossier-timeline.csv", "/dossier-peers.csv",
+           "/dossier-days.csv", "/dossier-transactions.csv"}
+REDIRECTS = {"/replay": "/replay/", "/watch": "/watch/", "/dossier/": "/dossier"}
+PUBLIC_RPC = "https://ethereum-rpc.publicnode.com"
 BOUNDARY = "Local research workbench. Public-chain observations and simulated case evidence are separate."
 
 
@@ -54,7 +62,7 @@ def workbench_url(target, received_target):
     # Static routes must be explicitly registered. Dynamic page aliases and
     # the API have their own dispatch rules and never fall back to static IO.
     if (url.path not in FILES and not url.path.startswith("/api/")
-            and url.path not in {"/replay", "/replay/packet.json", "/dossier", "/dossier.json", "/dossier.csv", "/dossier-timeline.csv", "/dossier-peers.csv", "/dossier-days.csv", "/dossier-transactions.csv"}):
+            and url.path not in {*REDIRECTS, *DOSSIER, "/replay/packet.json"}):
         raise Problem(404, "Route not found.")
     return url
 
@@ -166,7 +174,7 @@ class Handler(BaseHTTPRequestHandler):
             raise Problem(400,"Send a fixed-length JSON body.")
         try: size = int(self.headers.get("Content-Length",""))
         except ValueError: raise Problem(411,"A content length is required.")
-        if not 1<=size<=32768: raise Problem(413,"Body must be 1–32768 bytes.")
+        if not 1<=size<=32768: raise Problem(413,"Body must be 1 to 32768 bytes.")
         try:
             data=json.loads(self.rfile.read(size))
         except (ValueError,UnicodeError,RecursionError):
@@ -182,9 +190,9 @@ class Handler(BaseHTTPRequestHandler):
             asset = read_public_asset(path)
             if asset is not None:
                 return self.send_data(200, *asset)
-        if not write and path == "/replay":
+        if not write and path in REDIRECTS:
             self.send_response(308)
-            self.send_header("Location", "/replay/" + ("?" + url.query if url.query else ""))
+            self.send_header("Location", REDIRECTS[path] + ("?" + url.query if url.query else ""))
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
@@ -195,9 +203,17 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/watch/"):
             return watch_http.handle(self, path, url.query, write)
         db=self.server.store
-        if not write and path in {"/dossier", "/dossier.json", "/dossier.csv", "/dossier-timeline.csv", "/dossier-peers.csv", "/dossier-days.csv", "/dossier-transactions.csv"}:
-            scope = dossier.parse_scope(parse_qs(url.query, keep_blank_values=True, max_num_fields=len(dossier.SCOPE)))
-            packet = dossier.build(db, *scope)
+        if not write and path in DOSSIER:
+            entered = {}
+            try:
+                entered = parse_qs(url.query, keep_blank_values=True, max_num_fields=len(dossier.SCOPE))
+                packet = dossier.build(db, *dossier.parse_scope(entered))
+            except ValueError as exc:
+                if path != "/dossier":
+                    raise
+                # A person submitted a form. Return the form, with what they typed.
+                page = error_page(str(exc)[:200], {key: values[0] for key, values in entered.items()})
+                return self.send_data(400, page.encode(), "text/html; charset=utf-8")
             if path.endswith(".json"):
                 return self.json(200, packet, "vision-address-dossier.json")
             if path == "/dossier-timeline.csv":
@@ -212,12 +228,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_data(200, dossier.peer_csv(packet).encode(), "text/csv; charset=utf-8", "vision-peer-flows.csv")
             if path.endswith(".csv"):
                 return self.send_data(200, dossier.event_csv(packet).encode(), "text/csv; charset=utf-8", "vision-transfers.csv")
-            return self.send_data(200, dossier.render(packet).encode(), "text/html; charset=utf-8")
+            return self.send_data(200, dossier.render(packet, db.directory()).encode(), "text/html; charset=utf-8")
         if not write and path=="/api/status":
             return self.json(200,dict(name="Vision",version=VERSION,counts=db.status(),
                 rpc_configured=bool(self.server.rpc_url),demo_address=DEMO_ADDRESS,boundary=BOUNDARY))
         if not write and path in ("/api/search","/api/search-export"):
-            qs = parse_qs(url.query, keep_blank_values=True, strict_parsing=True, max_num_fields=13)
+            # Strict parsing rejects an empty query on Python 3.10.
+            qs = parse_qs(url.query, keep_blank_values=True, strict_parsing=bool(url.query), max_num_fields=13)
             allowed = {"q", "dataset", "after", "start", "end", "direction", "peer", "asset", "min_raw", "max_raw", "since", "until", "order"}
             if set(qs) - allowed or any(len(values) != 1 for values in qs.values()):
                 raise Problem(400, "Use each search parameter once.")
@@ -226,6 +243,8 @@ class Handler(BaseHTTPRequestHandler):
             if path.endswith("export"):
                 return self.json(200, db.search_export(**filters), "vision-index-extract.json")
             return self.json(200, db.search(**filters))
+        if not write and path == "/api/labels":
+            return self.json(200, {"labels": db.directory()})
         if not write and path=="/api/scans":
             return self.json(200,{"scans":db.scans()})
         if not write and path == "/api/transfer-review":
@@ -263,11 +282,11 @@ class Handler(BaseHTTPRequestHandler):
             addr=normalize_address(data.get("address"))
             count=data.get("blocks",4)
             end=data.get("end")
-            if type(count) is not int or not 1<=count<=8: raise Problem(400,"Choose 1–8 blocks.")
+            if type(count) is not int or not 1<=count<=8: raise Problem(400,"Choose 1 to 8 blocks.")
             if end is not None and (type(end) is not int or not 0<=end<=2**53-1):
                 raise Problem(400,"End must be a non-negative block height.")
             if not self.server.rpc_url:
-                raise Problem(503,"No provider configured. Set VISION_RPC_URL in the server environment and restart.")
+                raise Problem(503,"No provider configured. Restart with --public-rpc, or set VISION_RPC_URL in the server environment.")
             if not self.server.crawl_lock.acquire(blocking=False):
                 raise Problem(409,"One crawl is already running.")
             try:
@@ -305,12 +324,15 @@ def main():
                         help="SQLite index file, created if missing (default: $VISION_DB or ./data/vision.sqlite3).")
     parser.add_argument("--replay-capture", type=Path, metavar="FILE",
                         help="Show this saved provider capture in the replay dashboard.")
+    parser.add_argument("--public-rpc", action="store_true",
+                        help=f"Allow block imports through {PUBLIC_RPC}, a keyless public endpoint. "
+                             "It sees each requested address and your IP address. VISION_RPC_URL takes priority.")
     args=parser.parse_args()
     if not 0<=args.port<=65535: parser.error("Port out of range.")
     os.umask(0o077)
     try:
         capture = replay_compare.read_json(args.replay_capture) if args.replay_capture else None
-        server = VisionServer(args.port, Store(args.db), os.getenv("VISION_RPC_URL"), replay_capture=capture)
+        server = VisionServer(args.port, Store(args.db), os.getenv("VISION_RPC_URL") or (PUBLIC_RPC if args.public_rpc else None), replay_capture=capture)
     except (OSError, ValueError, RecursionError, sqlite3.Error) as exc:
         parser.exit(1, f"Cannot start Vision: {exc}\n")
     with server:
