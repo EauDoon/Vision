@@ -60,7 +60,7 @@ def exercise_index_states(page, expect, base):
     page.locator("#load-demo").click()
     expect(page.locator("#source-mix")).to_have_text("1 fictional · 1 live")
     expect(page.locator("#coverage")).to_contain_text("fictional sample address")
-    expect(page.locator("#event-rows")).to_contain_text("LIVE")
+    expect(page.locator("#event-rows")).to_contain_text("Live")
 
     # The export endpoint sees the original fixture, unlike the displayed result.
     downloads = []
@@ -79,6 +79,8 @@ def exercise_index_states(page, expect, base):
     assert data["query"] == ""
     assert data["snapshot"] == page.request.get(base + "/api/search?q=").json()
 
+    expect(page.locator("#ledger-peer")).to_be_hidden()
+    page.locator("#filter-panel summary").click()
     page.locator("#ledger-source").select_option("live")
     expect(page.locator("#no-events")).to_be_visible()
     # Shorten only the first page. The next page and export use the actual local index.
@@ -137,16 +139,20 @@ def exercise_index_states(page, expect, base):
     expect(page.locator("#event-rows tr")).to_have_count(3)
     page.locator("#ledger-reset").click()
     expect(page.locator("#event-rows tr")).to_have_count(6)
+    # Order applies at once, unlike the typed filters.
     page.locator("#ledger-order").select_option("oldest")
-    page.get_by_role("button", name="Apply filters", exact=True).click()
+    expect(page.locator("#event-rows tr").first).to_contain_text("11 Mar 2025")
     expect(page.locator("#event-rows tr")).to_have_count(6)
     with page.expect_download() as chronological:
         export.click()
     ordered = json.loads(Path(chronological.value.path()).read_text())["snapshot"]
     assert ordered["order"] == "oldest"
     assert [row["block_number"] for row in ordered["events"]] == list(range(1100001, 1100007))
-    page.locator("#ledger-asset").fill("native")
     page.locator("#ledger-order").select_option("largest")
+    expect(page.locator("#ledger-asset")).to_be_focused()
+    expect(page.locator("#export-help")).to_contain_text("compares one asset")
+    page.locator("#ledger-asset").fill("native")
+    expect(page.locator("#filter-count")).to_have_text("1")
     page.get_by_role("button", name="Apply filters", exact=True).click()
     expect(page.locator("#event-rows tr")).to_have_count(3)
     with page.expect_download() as ranked:
@@ -1075,11 +1081,12 @@ def main():
                     page.goto(base)
                     expect(page.locator("#event-rows tr")).to_have_count(6)
                     expect(page.locator("#connection")).to_contain_text("RPC not configured")
-                    expect(page.locator("#event-rows")).to_contain_text("SYNTHETIC")
+                    expect(page.locator("#event-rows")).to_contain_text("Synthetic")
                     if destination:
                         capture_screens(page, Path(destination))
                     if args.capture_only:
                         return
+                    page.locator('[data-view="case"]').click()
                     page.get_by_role("link",name="Read the fictional case").click()
                     expect(page.get_by_role("heading",level=1)).to_contain_text("actually a gain")
                     page.get_by_text("Inspect the four fixture records and their price sources").click()
@@ -1089,6 +1096,7 @@ def main():
                         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"Report overflow: {width}px"
                     page.set_viewport_size({"width":1440,"height":1050})
                     page.go_back()
+                    page.locator('[data-view="explore"]').click()
                     page.locator("#load-demo").click()
                     expect(page.locator("#query")).to_have_value(re.compile(r"^0x[0-9a-f]{40}$"))
                     page.locator(".record-button").first.focus()
@@ -1111,9 +1119,9 @@ def main():
                     page.locator("#load-demo").click()
                     expect(page.locator("#event-rows tr")).to_have_count(6)
                     page.locator('[data-view="labels"]').click()
-                    expect(page.locator(".label-card")).to_have_count(6)
+                    expect(page.locator(".label-card")).to_have_count(14)
                     expect(page.locator("#label-title")).to_be_focused()
-                    expect(page.locator("#label-list")).to_contain_text("REFERENCE")
+                    expect(page.locator("#label-list")).to_contain_text("Reference")
                     page.locator("#label-query").fill("no-fixture-label")
                     page.locator("#label-query").press("Enter")
                     expect(page.locator("#label-status")).to_contain_text("No matching labels")
@@ -1126,7 +1134,7 @@ def main():
                     page.locator("#label-query").fill("Atlas")
                     page.locator("#label-form button").click()
                     expect(page.locator(".label-card")).to_have_count(1)
-                    expect(page.locator(".label-card")).to_contain_text("SYNTHETIC")
+                    expect(page.locator(".label-card")).to_contain_text("Synthetic")
                     page.locator(".label-card button").click()
                     expect(page.locator("#view-explore")).to_be_visible()
                     expect(page.locator("#explore-title")).to_be_focused()

@@ -14,6 +14,7 @@
     }
   }
   updateReportLinks();
+  el('workbench').hidden = !(['localhost', '127.0.0.1'].includes(location.hostname) && location.pathname.startsWith('/replay/'));
   window.addEventListener('popstate', updateReportLinks);
 
   const canvas = el('scene');

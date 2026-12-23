@@ -65,7 +65,7 @@ class StaticReplaySite(unittest.TestCase):
 
     def test_new_directories_get_only_the_public_report_bytes(self):
         expected = {name: (ASSET_DIR / name).read_bytes()
-                    for name in ("index.html", "style.css", "review.js", "atlas.html", "atlas.js", "atlas.css")}
+                    for name in ("index.html", "style.css", "review.js", "atlas.html", "atlas.js", "atlas.css", "favicon.svg")}
         expected["packet.json"] = packet_bytes()
         expected["archive-LICENSE.txt"] = ARCHIVE_LICENSE.read_bytes()
         with tempfile.TemporaryDirectory() as folder:

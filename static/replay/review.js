@@ -671,6 +671,7 @@ byId('reset-filters').addEventListener('click', () => {
 });
 if (['localhost', '127.0.0.1'].includes(location.hostname) && ['/replay/', '/replay/index.html'].includes(location.pathname)) {
   byId('previous-report').href = '/#transfer-review';
+  byId('workbench').hidden = false;
 } else if (location.pathname.startsWith('/Vision/')) {
   byId('previous-report').href = '/Vision/v1.2/';
 }

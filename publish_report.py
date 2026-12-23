@@ -9,7 +9,7 @@ from replay_compare import packet_bytes, read_json
 ROOT = Path(__file__).resolve().parent
 ASSET_DIR = ROOT / "static" / "replay"
 ARCHIVE_LICENSE = ROOT / "fixtures" / "balancer-vault" / "LICENSE"
-ASSETS = ("index.html", "review.js", "style.css", "atlas.html", "atlas.js", "atlas.css")
+ASSETS = ("index.html", "review.js", "style.css", "atlas.html", "atlas.js", "atlas.css", "favicon.svg")
 
 
 def publish(output, capture=None):
