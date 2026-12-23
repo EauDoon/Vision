@@ -7,6 +7,7 @@
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Inspect the Balancer Vault across three Ethereum blocks. Compare archived receipts with replay observations and download the evidence.">
   <title>Balancer Vault replay comparison · Vision</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./style.css">
   <script src="./review.js" defer></script>
 </head>
@@ -16,8 +17,8 @@
     <header class="mast">
       <div class="wrap mast-inner">
         <a href="#top" class="wordmark" aria-label="Vision home"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true" fill="none"><path d="M2 16 9 6h14l7 10-7 10H9z" stroke="currentColor" stroke-width="2"/><path d="m7 16 5-6h8l5 6-5 6h-8z" stroke="currentColor" stroke-width="1.6"/><circle cx="16" cy="16" r="3.4" fill="currentColor"/></svg><span>Vision</span></a>
-        <span class="edition">Evidence workbench <b>/</b> v1.4</span>
-        <nav aria-label="Report"><a href="#observations">Comparisons</a><a href="#packet">Reviewer packet</a><a href="./atlas.html">Evidence atlas</a><a id="previous-report" href="https://eaudoon.github.io/Vision/v1.2/">v1.2 review <span aria-hidden="true">↗</span></a></nav>
+        <span class="edition">Replay report</span>
+        <nav aria-label="Report"><a id="workbench" href="/" hidden>Workbench</a><a href="#observations">Comparisons</a><a href="#packet">Reviewer packet</a><a href="./atlas.html">Evidence atlas</a><a id="previous-report" href="https://eaudoon.github.io/Vision/v1.2/">v1.2 review <span aria-hidden="true">↗</span></a></nav>
       </div>
     </header>
     <section class="wrap intro" aria-labelledby="study-title">
@@ -211,6 +212,12 @@
       <div class="scope-line"><span>Vault contract</span> <code id="vault"></code></div>
       <section id="observations" aria-labelledby="results-title">
         <div class="section-heading"><div><p class="chapter">01 <span>/</span> Observation index</p><h2 id="results-title">Block comparisons</h2></div><p id="result-count" role="status"></p></div>
+        <aside id="packet-mismatch" class="diagnostic-note" hidden>
+          <p role="status">This link refers to a different reviewer packet. Showing the current packet without the shared filters.</p>
+          <button id="apply-shared-filters" type="button">Apply filters to this packet</button>
+        </aside>
+        <p id="filters-unavailable" class="diagnostic-note" role="status" hidden>Some shared filters are unavailable for this packet. No shared filters were applied. Choose new filters below.</p>
+        <p id="filter-conflict" class="diagnostic-note" role="status" hidden>This link contains conflicting filter values. No shared filters were applied. Choose new filters below.</p>
         <details class="matrix"><summary>Compare sources side by side</summary>
           <p>Choose a decision to inspect the underlying observation. Diagnostic rows follow the checkbox below.</p>
           <div class="matrix-scroll" tabindex="0" role="region" aria-label="Source and block decisions"><table id="matrix"></table></div>
@@ -221,18 +228,32 @@
           <label>Decision<select id="state-filter"><option value="">All decisions</option></select></label>
           <label class="toggle"><input id="show-diagnostics" type="checkbox">Show diagnostic examples</label>
         </div>
+        <button id="restore-matrix-view" type="button" hidden>Return to previous filters</button>
         <button id="reset-filters" type="button" hidden>Clear filters</button>
         <p id="view-link-unavailable" role="status" hidden>The filters changed, but this browser could not update the shareable address.</p>
         <p class="diagnostic-note" id="diagnostic-note" hidden>Diagnostic examples alter copies of fixture observations to show how disagreement and missing evidence appear.</p>
-        <a id="download-selection" download="vision-replay-selection.json" class="selection-link">Download visible comparison summaries</a>
+        <div class="selection-tools">
+          <a id="download-selection" download="vision-replay-selection.json" class="selection-link">Download visible comparison summaries (JSON)</a>
+          <a id="download-comparisons" download="vision-replay-comparisons.csv" class="selection-link">Download visible rows (CSV)</a>
+          <label for="open-selection">Open saved selection</label>
+          <input id="open-selection" type="file" accept=".json,application/json" aria-describedby="selection-help">
+        </div>
+        <p id="selection-help">Reopen a JSON selection with the same reviewer packet to restore its filters. In the CSV, a blank observed count means unavailable. A zero is a recorded count.</p>
+        <p id="selection-status" role="status"></p>
+        <button id="reuse-selection-filters" type="button" aria-describedby="selection-status" hidden>Apply saved filters to this packet</button>
+        <button type="button" id="toggle-observations" aria-controls="results" hidden>Expand all comparisons</button>
         <div id="results"></div>
-        <div id="empty" class="empty" hidden><p>No comparisons match these filters.</p></div>
+        <div id="empty" class="empty" hidden></div>
       </section>
       <section id="packet" class="packet" aria-labelledby="packet-title">
         <div>
           <p class="chapter">02 <span>/</span> Export</p>
           <h2 id="packet-title">Reviewer packet</h2>
           <p>Download the complete snapshot, including sources hidden by the filters.</p>
+          <p id="packet-download-warning" hidden>
+            <strong>The shared link refers to a different packet.</strong>
+            Download JSON saves the current packet. <a href="#observations">Review comparisons</a>
+          </p>
           <a id="download-packet" class="button" download="vision-replay-review.json">Download JSON</a>
           <p class="digest">Packet SHA-256 <code id="packet-digest"></code></p>
           <details class="disclosure"><summary>View the exact JSON</summary><pre id="packet-json"></pre></details>
