@@ -39,6 +39,7 @@ figure text.sub { fill: var(--muted); font-weight: 400; font-size: 12px; }
 .table-panel thead th { position: sticky; top: 0; }
 .table-panel td { padding-block: 9px; overflow-wrap: normal; }
 .table-panel td code { font-size: 12px; }
+.table-panel td.event { min-width: 180px; overflow-wrap: anywhere; }
 .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 td.in { color: var(--in); }
 td.out { color: var(--out); }

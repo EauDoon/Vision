@@ -27,7 +27,7 @@ Vision starts with six fictional transfers, so every screen works offline. To lo
 
 1. **Follow an address.** Choose **Open sample address**, then **Open flow dossier**. Select any counterparty, asset, day or transaction to narrow the view.
 2. **Run an investigation.** Open **Watch investigations** and choose **Set up the sample**. Vision collects eight blocks, applies two rules and leaves four alerts for you to review or turn into a case.
-3. **Read real blocks.** Restart with `python3 app.py --public-rpc`, then import up to eight finalized blocks for any address. This uses a public endpoint that sees your IP address and the addresses you import. To use your own provider, set `VISION_RPC_URL`.
+3. **Read real blocks.** Restart with `python3 app.py --public-rpc`, then import up to eight finalized blocks for any address. This uses a public endpoint that sees your IP address and every address you import or watch. To use your own provider, set `VISION_RPC_URL`.
 
 ## What each screen answers
 

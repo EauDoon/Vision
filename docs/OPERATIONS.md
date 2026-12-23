@@ -8,7 +8,7 @@ The dashboard and API share the same local origin. Start in the repository root 
 | --- | --- | --- |
 | `VISION_DB`, or `--db` | `./data/vision.sqlite3` | Local index and synthetic review history. |
 | `--port` | `8765` | HTTP listens only on 127.0.0.1. |
-| `--public-rpc` | off | Allow imports through the keyless `https://ethereum-rpc.publicnode.com`. It sees your IP address and each imported address. `VISION_RPC_URL` takes priority. |
+| `--public-rpc` | off | Allow imports through the keyless `https://ethereum-rpc.publicnode.com`. It sees your IP address and every address you import or watch, including live watches that are already on a schedule. `VISION_RPC_URL` takes priority. |
 | `VISION_RPC_URL` | unset | Operator-supplied mainnet HTTPS RPC URL; no provider call occurs until a crawl. |
 | `VISION_RPC_ALLOWED_HOSTS` | built-in public hostnames | Additional exact trusted hosts. No URL from the client, localhost, redirects, plain HTTP or userinfo. |
 

@@ -96,6 +96,24 @@ class WorkbenchRoutes(unittest.TestCase):
                     # A matching label also returns the transfers of its address.
                     (self.assertLessEqual if result["labels"] else self.assertEqual)(expected, found)
 
+    def test_searching_eth_does_not_return_tokens_with_eth_in_their_name(self):
+        tokens = {"usdt": "0xdac17f958d2ee523a2206206994597c13d831ec7", "weth": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"}
+        with self.store.db() as db:
+            for n, address in enumerate((None, *tokens.values())):
+                self.store.insert_event(db, "live", dict(
+                    id=f"live:{n}", tx_hash="0x" + f"{n:064x}", block_number=n, block_hash="0x" + "cd" * 32,
+                    timestamp="2026-01-01T00:00:00Z", kind="erc20_transfer" if address else "native_transfer",
+                    from_address=A, to_address=TREASURY, asset=address or "ETH", raw_amount="1",
+                    decimals=None if address else 18, contract=address, log_index=n if address else None, status="success"))
+
+        def found(q):
+            return {row["id"] for row in self.store.search(q, dataset="live")["events"]}
+        self.assertEqual(found("eth"), {"live:0"})
+        self.assertEqual(found("usdt"), {"live:1"})
+        self.assertEqual(found("tether"), {"live:1"})
+        self.assertEqual(found("ether"), {"live:2"})
+        self.assertEqual(found("weth"), {"live:2"})
+
     @unittest.skipUnless(shutil.which("node"), "Node.js is optional; CI runs this check.")
     def test_browser_amounts_match_the_server_rendering(self):
         from dossier_page import scale
