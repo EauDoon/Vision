@@ -60,7 +60,7 @@ To check the result independently:
 
 ## Retained-file acceptance
 
-The v2.7 example above ran on the retained files. Its report preserved every field of the two original-question rows independently read with the [v2.6 reconciliation checkout](https://github.com/EauDoon/Vision/commit/954d7b0a625ffef69b9cea5e5d3142125a122066), including the block witness, evidence digest, and checked returned amount. The original case status was `open`. In the final sender queues, original Q1 was previously retained, Q2 was accepted and open, and no question was marked complete.
+The v2.7 example above ran on the retained files. Its report preserved every field of the two original-question rows independently read with the [v2.6 reconciliation checkout](https://github.com/EauDoon/Vision/commit/84502ec1fc31e19411cf90351496ef8674970861), including the block witness, evidence digest, and checked returned amount. The original case status was `open`. In the final sender queues, original Q1 was previously retained, Q2 was accepted and open, and no question was marked complete.
 
 | Checked content | Canonical SHA-256 |
 | --- | --- |

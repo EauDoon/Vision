@@ -82,9 +82,9 @@ A compatibility run used the same original handoff and a separately authored dec
 
 | Receiver | Commands exercised | Result |
 | --- | --- | --- |
-| [v2.2 source](https://github.com/EauDoon/Vision/commit/46c40984a291c1a9d78df7d2bb1e23dffc3f9e89) | `inspect`, `extract-source` | Parsed the issued handoff and recovered the original bytes with SHA-256 `e6f74aeceb38eda56e365803a395ce045b0bc253a93d4474b4723e55cd1a5c89`. |
-| [v2.3 source](https://github.com/EauDoon/Vision/commit/bf27ea91a3a4971d50af7ec4eb7b48e20579895e) | `respond`, `check-response` | Created and checked the follow-up's `native:125000000000000000` response. |
-| [v2.4 source](https://github.com/EauDoon/Vision/commit/a8f105678b6d57be67cec61638d3d977ff158383) | `check-response` | Verified that same returned response. |
+| [v2.2 source](https://github.com/EauDoon/Vision/commit/19a27451d05fa92588ca871afc1721e1f3c6bfa6) | `inspect`, `extract-source` | Parsed the issued handoff and recovered the original bytes with SHA-256 `e6f74aeceb38eda56e365803a395ce045b0bc253a93d4474b4723e55cd1a5c89`. |
+| [v2.3 source](https://github.com/EauDoon/Vision/commit/7fa52afde96d7a52c3e14268e025d2c2b588f8c5) | `respond`, `check-response` | Created and checked the follow-up's `native:125000000000000000` response. |
+| [v2.4 source](https://github.com/EauDoon/Vision/commit/e3c9fad588892b7bcfddb0f6be6448a979f5e9c4) | `check-response` | Verified that same returned response. |
 
 A separate three-question run adopted Q1, reissued Q2 as follow-up Q1, and left Q3 unresolved. Its v2.4 recipient recovered all 6,705 source bytes. Swapping the ordered return files, supplying an incorrect pin, adopting an unresolved response, and omitting a question each failed before producing output.
 
