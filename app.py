@@ -326,7 +326,8 @@ def main():
                         help="Show this saved provider capture in the replay dashboard.")
     parser.add_argument("--public-rpc", action="store_true",
                         help=f"Allow block imports through {PUBLIC_RPC}, a keyless public endpoint. "
-                             "It sees each requested address and your IP address. VISION_RPC_URL takes priority.")
+                             "It sees your IP address and every address you import or watch, and scheduled live "
+                             "watches use it as soon as the server starts. VISION_RPC_URL takes priority.")
     args=parser.parse_args()
     if not 0<=args.port<=65535: parser.error("Port out of range.")
     os.umask(0o077)
@@ -336,7 +337,7 @@ def main():
     except (OSError, ValueError, RecursionError, sqlite3.Error) as exc:
         parser.exit(1, f"Cannot start Vision: {exc}\n")
     with server:
-        print(f"Vision {VERSION} · http://127.0.0.1:{server.server_port} · Ctrl+C to stop",flush=True)
+        print(f"Vision {VERSION} is running at http://127.0.0.1:{server.server_port} (Ctrl+C to stop)",flush=True)
         try: server.serve_forever()
         except KeyboardInterrupt: pass
 

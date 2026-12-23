@@ -41,9 +41,6 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
-    defaults:
-      run:
-        shell: bash
     steps:
       - name: Check out the exact revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,15 +48,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Run the offline Python suite
-        env:
-          VERSION: ${{ matrix.version }}
-        run: |
-          root=${RUNNER_TOOL_CACHE//\\//}
-          for candidate in "$root"/Python/"$VERSION".*/x64/{python.exe,bin/python}; do
-            if [ -x "$candidate" ]; then python=$candidate; fi
-          done
-          "$python" --version
-          "$python" -m unittest discover -s tests
+        run: pipx run uv==0.11.32 run --no-project --python ${{ matrix.version }} python -m unittest discover -s tests
 
   browser:
     runs-on: ubuntu-24.04

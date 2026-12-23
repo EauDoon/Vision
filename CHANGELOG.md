@@ -20,6 +20,8 @@ Search large indexes faster. On 200,000 events an exact address, hash or block l
 
 Fix the watch page and an unscoped search on Python 3.10, where every request without a query string failed.
 
+Print case comparisons and handoff reports to a redirected Windows console, which failed on the arrow character.
+
 Open `/watch` and `/dossier/` without a 404, and enter `native` for ETH in the dossier as in the explorer.
 
 Page through indexed transfers oldest first and export a UTC timeline of running raw net flows for each asset in an address dossier.
