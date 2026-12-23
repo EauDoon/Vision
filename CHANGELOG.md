@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Filter address dossiers and all their downloads by a UTC interval or an exact single-asset amount range.
+
 Recover unselected reviewer checks and compare two sender decisions, including changes to follow-up numbering.
 
 Inspect an entire bundled receipt by transaction hash and account for every included and excluded log by block.
