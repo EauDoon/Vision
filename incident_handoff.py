@@ -5,10 +5,9 @@ import json
 import os
 import re
 from pathlib import Path
-import sys
 import tempfile
 
-from file_output import write_new
+from file_output import print_report, write_new
 from handoff_packet import build, inspect_packet, read_checked, read_source
 import handoff_review
 from reviewer_response import build_response, check_response, read_response
@@ -282,7 +281,7 @@ def write_report(args, model, renderer):
     if args.output:
         write_new(args.output, report.encode("utf-8"))
     else:
-        sys.stdout.write(report)
+        print_report(report)
 
 
 def responses(args):

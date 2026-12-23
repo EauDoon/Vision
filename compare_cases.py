@@ -2,10 +2,9 @@
 import argparse
 from html import escape
 import json
-import sys
 import unicodedata
 
-from file_output import write_new
+from file_output import print_report, write_new
 from watch_cases import read_packet
 from watch_compare import compare, compare_branches, compare_impact, compare_series
 
@@ -283,7 +282,7 @@ def main(argv=None):
     except RecursionError:
         parser.exit(1, "Unable to compare the verified packets.\n")
     if args.output is None:
-        sys.stdout.write(rendered)
+        print_report(rendered)
     else:
         try:
             write_new(args.output, rendered.encode("utf-8"))

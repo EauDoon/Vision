@@ -1,7 +1,15 @@
 """Publish complete local output files without replacing existing work."""
 import os
 from pathlib import Path
+import sys
 import tempfile
+
+
+def print_report(text):
+    """Print UTF-8 even where redirected output defaults to a legacy Windows code page."""
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.write(text)
 
 
 def write_new(destination, data):
