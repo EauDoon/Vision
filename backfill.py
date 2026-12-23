@@ -12,7 +12,7 @@ from store import Store, event_digest, validate_blocks
 
 MAX_BLOCKS = 128
 LIMITS = ('Ethereum mainnet, finalized blocks only. At most 128 inclusive blocks per invocation, '
-          '1–8 blocks per window, at most two retries per failed RPC window. Only exact successful '
+          '1 to 8 blocks per window, at most two retries per failed RPC window. Only exact successful '
           'address/window checkpoints are reused. No internal transfers, fees, NFT or complete-history claim. '
           'A checkpoint is local provider-observed evidence, not independent consensus verification. '
           'Rerun the identical command after failure; successful windows remain committed.')
@@ -22,11 +22,11 @@ def _bounds(start, end, window, retries):
     if any(type(v) is not int for v in (start, end, window, retries)):
         raise ValueError('Start, end, window and retries must be integers.')
     if not 0 <= start <= end <= 2**53-1 or end-start+1 > MAX_BLOCKS:
-        raise ValueError('Choose an inclusive range of 1–128 non-negative blocks.')
+        raise ValueError('Choose an inclusive range of 1 to 128 non-negative blocks.')
     if not 1 <= window <= 8:
-        raise ValueError('Window must be 1–8 blocks.')
+        raise ValueError('Window must be 1 to 8 blocks.')
     if not 0 <= retries <= 2:
-        raise ValueError('Retries must be 0–2 per RPC window.')
+        raise ValueError('Retries must be 0 to 2 per RPC window.')
 
 
 def _checkpoint(store, address, first, last):
@@ -196,7 +196,7 @@ def run_backfill(store, address, *, start, end, rpc_url, window=8, retries=1,
     address = normalize_address(address)
     _bounds(start, end, window, retries)
     if max_new_windows is not None and (type(max_new_windows) is not int or not 1 <= max_new_windows <= MAX_BLOCKS):
-        raise ValueError('Choose a limit of 1–128 new windows.')
+        raise ValueError('Choose a limit of 1 to 128 new windows.')
     _endpoint(rpc_url)
     report = dict(status='complete', chain_id=1, address=address, from_block=start,
                   to_block=end, completed_windows=[], resumed_windows=[], failed_window=None,
@@ -266,7 +266,7 @@ def main(argv=None):
     mode.add_argument('--compare-windows', action='store_true',
                       help='Compare local coverage and exact checkpoint reuse at all eight sizes offline.')
     mode.add_argument('--plan', action='store_true', help='Inspect local checkpoints only, without RPC or writes.')
-    parser.add_argument('--max-new-windows', type=int, help='Limit ingestion or preview the next 1–128 new windows with --plan.')
+    parser.add_argument('--max-new-windows', type=int, help='Limit ingestion or preview the next 1 to 128 new windows with --plan.')
     args = parser.parse_args(argv)
     if args.compare_windows and (args.max_new_windows is not None or args.newest_first):
         parser.error('Use --plan to inspect a specific schedule.')
@@ -278,7 +278,7 @@ def main(argv=None):
         normalize_address(args.address)
         _bounds(args.start,args.end,args.window,args.retries)
         if args.max_new_windows is not None and not 1 <= args.max_new_windows <= MAX_BLOCKS:
-            parser.error('Choose a limit of 1–128 new windows.')
+            parser.error('Choose a limit of 1 to 128 new windows.')
         if args.plan or args.compare_windows:
             try:
                 if args.compare_windows:

@@ -28,8 +28,27 @@ jobs:
           python3 replay_compare.py --verify "$RUNNER_TEMP/vision-replay/packet.json"
       - name: Check the dashboard JavaScript
         run: |
-          node --check static/app.js
-          node --check static/replay/review.js
+          find static -name '*.js' -print0 | xargs -0 -n1 node --check
+
+  platforms:
+    # The README promises Python 3.10 and Windows, so run the suite on both.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Oldest supported Python, os: ubuntu-24.04, version: "3.10"}
+          - {name: Windows, os: windows-2025, version: "3.13"}
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Check out the exact revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Run the offline Python suite
+        run: pipx run uv==0.11.32 run --no-project --python ${{ matrix.version }} python -m unittest discover -s tests
 
   browser:
     runs-on: ubuntu-24.04
@@ -51,6 +70,11 @@ jobs:
           VISION_UI_SCREENSHOTS: ${{ runner.temp }}/vision-screens/after
         run: |
           "$RUNNER_TEMP/vision-browser/bin/python" tests/ui_smoke.py
+      - name: Run the shared shell and dossier test
+        env:
+          VISION_TEST_CHROMIUM: /usr/bin/google-chrome
+        run: |
+          "$RUNNER_TEMP/vision-browser/bin/python" tests/workbench_ui.py
       - name: Save the desktop and mobile renders
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

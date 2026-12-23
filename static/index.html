@@ -3,61 +3,83 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="light dark">
   <title>Vision · Ethereum evidence workbench</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/format.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#workspace">Skip to workspace</a>
 <aside class="sidebar">
-  <a class="brand" href="#explore" aria-label="Vision home"><span class="brand-mark" aria-hidden="true">V</span>vision</a>
+  <a class="brand" href="/" aria-label="Vision home"><svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true" fill="none"><path d="M2 16 9 6h14l7 10-7 10H9z" stroke="currentColor" stroke-width="2"/><path d="m7 16 5-6h8l5 6-5 6h-8z" stroke="currentColor" stroke-width="1.6"/><circle cx="16" cy="16" r="3.4" fill="currentColor"/></svg>Vision</a>
   <nav aria-label="Workspace">
+    <p class="nav-group">Investigate</p>
     <a href="#explore" class="nav-item active" data-view="explore" aria-current="page">Chain explorer</a>
-    <a href="/watch/" class="nav-item">Watch investigations</a>
     <a href="/dossier" class="nav-item">Address flow dossier</a>
+    <a href="/watch/" class="nav-item">Watch investigations</a>
+    <p class="nav-group">Verify</p>
+    <a href="#transfer-review" class="nav-item" data-view="transfer-review">Vault transfer review</a>
     <a href="/replay/" class="nav-item">Replay dashboard</a>
     <a href="/replay/atlas.html" class="nav-item">Evidence atlas</a>
-    <a href="#transfer-review" class="nav-item" data-view="transfer-review">Vault transfer review</a>
+    <p class="nav-group">Reference</p>
     <a href="#labels" class="nav-item" data-view="labels">Label directory</a>
     <a href="#case" class="nav-item" data-view="case">Reconciliation</a>
     <a href="#scope" class="nav-item" data-view="scope">Coverage &amp; limits</a>
   </nav>
-  <div class="sidebar-bottom">Read-only Ethereum research<p>No wallet connection or signing.</p><span id="version">VISION / 2.9</span></div>
+  <div class="sidebar-bottom">Read-only Ethereum research<p>Runs on this computer. No wallet connection or signing.</p></div>
 </aside>
 <main id="workspace" tabindex="-1">
-  <header class="topbar"><a class="note-link" href="/static/report.html" aria-label="Read the fictional case"><span class="note-prefix">Field note · </span>Read the fictional case <span aria-hidden="true">↗</span></a><span id="connection" class="pill">Checking index…</span></header>
   <div class="content">
     <div id="notice" role="status" aria-live="polite" hidden></div>
     <noscript><p class="boundary">Enable JavaScript to search or review a case. You can still <a href="/static/report.html">read the illustrated field note</a>.</p></noscript>
     <section id="view-explore" class="view" aria-labelledby="explore-title">
-      <h1 id="explore-title" tabindex="-1">Explore Ethereum transfers</h1>
+      <div class="page-head"><h1 id="explore-title" tabindex="-1">Explore Ethereum transfers</h1><span id="connection" class="pill">Checking index…</span></div>
       <p class="lede" id="search-help">Search the local index by address, transaction hash or label. Coverage is limited to saved block windows and fictional examples.</p>
-      <form id="search-form" class="search-row">
+      <form id="search-form" class="search-row" role="search">
         <label for="query">Search the transfer ledger</label>
-        <input id="query" name="q" type="search" placeholder="Address, hash or label" aria-describedby="search-help" maxlength="180" autocomplete="off">
+        <input id="query" name="q" type="search" placeholder="Address, hash or label" aria-describedby="search-help" maxlength="180" autocomplete="off" spellcheck="false">
         <button type="submit" class="primary">Search</button>
       </form>
-      <div class="explore-actions">
-        <button id="load-demo" class="text-button" type="button">Try the example address</button>
-        <button id="jump-import" class="text-button" type="button">Import a block window</button>
+      <div class="explore-meta">
+        <div class="explore-actions">
+          <button id="load-demo" class="text-button" type="button">Open sample address</button>
+          <button id="jump-import" class="text-button" type="button">Import a block window</button>
+        </div>
+        <dl class="index-counts" aria-label="Local index totals">
+          <div><dt>Indexed events</dt><dd id="count-events">0</dd></div>
+          <div><dt>Address labels</dt><dd id="count-labels">0</dd></div>
+          <div><dt>Saved windows</dt><dd id="count-crawls">0</dd></div>
+        </dl>
       </div>
-      <dl class="index-counts" aria-label="Local index totals">
-        <div><dt>Indexed events</dt><dd id="count-events">—</dd></div>
-        <div><dt>Address labels</dt><dd id="count-labels">—</dd></div>
-        <div><dt>Saved windows</dt><dd id="count-crawls">—</dd></div>
-      </dl>
-      <div class="explorer-layout">
-        <section class="panel events-panel" aria-labelledby="ledger-title">
-          <div class="panel-title"><h2 id="ledger-title">Transfer ledger</h2><span id="result-count" class="pill" role="status">Loading…</span></div>
-          <div class="ledger-tools">
-            <label>Transfer source
-              <select id="ledger-source">
-                <option value="">All indexed transfers</option>
-                <option value="live">Live observations only</option>
-                <option value="synthetic">Fictional examples only</option>
-              </select>
-            </label>
+      <section id="address-panel" class="panel address-panel" aria-labelledby="address-name" hidden>
+        <div>
+          <h2 id="address-name"></h2>
+          <code id="address-value"></code>
+          <p id="address-source"></p>
+        </div>
+        <div class="address-actions">
+          <a id="open-dossier" class="primary" href="/dossier">Open flow dossier</a>
+          <a id="watch-address" class="secondary" href="/watch/">Watch this address</a>
+          <button id="copy-address" class="secondary" type="button">Copy address</button>
+        </div>
+      </section>
+      <section class="panel events-panel" aria-labelledby="ledger-title">
+        <div class="panel-title"><h2 id="ledger-title">Transfer ledger</h2><span id="result-count" class="pill" role="status">Loading…</span></div>
+        <div class="ledger-tools">
+          <label>Transfer source
+            <select id="ledger-source">
+              <option value="">All indexed transfers</option>
+              <option value="live">Live observations only</option>
+              <option value="synthetic">Fictional examples only</option>
+            </select>
+          </label>
+          <label>Transfer order<select form="search-form" id="ledger-order"><option value="">Newest first</option><option value="oldest">Oldest first</option><option value="largest">Largest first (one asset)</option></select></label>
+        </div>
+        <details id="filter-panel">
+          <summary>Filters<span id="filter-count" class="count-badge" hidden></span></summary>
+          <div class="filter-grid">
             <label>Account direction
               <select id="ledger-direction">
                 <option value="">Any direction</option>
@@ -66,55 +88,60 @@
                 <option value="self">Self only</option>
               </select>
             </label>
-            <label>Counterparty<input form="search-form" id="ledger-peer" size="18" maxlength="42" placeholder="Second address"></label>
-            <label>Asset<input form="search-form" id="ledger-asset" size="18" maxlength="42" placeholder="native or 0x contract"></label>
-            <label>Min raw amount<input form="search-form" id="ledger-min_raw" inputmode="numeric" size="14" maxlength="78" placeholder="Requires asset"></label>
-            <label>Max raw amount<input form="search-form" id="ledger-max_raw" inputmode="numeric" size="14" maxlength="78" placeholder="Requires asset"></label>
-            <label>From UTC (inclusive)<input form="search-form" id="ledger-since" size="21" maxlength="20" placeholder="2025-03-12T09:30:00Z"></label>
-            <label>Until UTC (exclusive)<input form="search-form" id="ledger-until" size="21" maxlength="20" placeholder="2025-03-15T09:30:00Z"></label>
-            <label>Transfer order<select form="search-form" id="ledger-order"><option value="">Newest first</option><option value="oldest">Oldest first</option><option value="largest">Largest first (one asset)</option></select></label>
-            <label>First block<input form="search-form" id="ledger-start" inputmode="numeric" size="10" maxlength="16"></label>
-            <label>Last block<input form="search-form" id="ledger-end" inputmode="numeric" size="10" maxlength="16"></label>
-            <button form="search-form" type="submit" class="text-button">Apply filters</button>
+            <label>Counterparty<input form="search-form" id="ledger-peer" maxlength="42" placeholder="Second address" spellcheck="false"></label>
+            <label>Asset<input form="search-form" id="ledger-asset" maxlength="42" placeholder="native or 0x contract" spellcheck="false"></label>
+            <label>Min raw amount<input form="search-form" id="ledger-min_raw" inputmode="numeric" maxlength="78" placeholder="Requires asset"></label>
+            <label>Max raw amount<input form="search-form" id="ledger-max_raw" inputmode="numeric" maxlength="78" placeholder="Requires asset"></label>
+            <label>From UTC (inclusive)<input form="search-form" id="ledger-since" maxlength="20" placeholder="2025-03-12T09:30:00Z"></label>
+            <label>Until UTC (exclusive)<input form="search-form" id="ledger-until" maxlength="20" placeholder="2025-03-15T09:30:00Z"></label>
+            <label>First block<input form="search-form" id="ledger-start" inputmode="numeric" maxlength="16"></label>
+            <label>Last block<input form="search-form" id="ledger-end" inputmode="numeric" maxlength="16"></label>
+          </div>
+          <div class="filter-actions">
+            <button form="search-form" type="submit" class="secondary">Apply filters</button>
             <button id="ledger-reset" type="button" class="text-button">Clear filters</button>
-            <button id="previous-page" type="button" class="text-button" hidden>Previous page</button>
-            <button id="next-page" type="button" class="text-button" hidden>Next page</button>
           </div>
-          <p id="coverage" class="coverage">Reading the local index…</p>
-          <button id="retry-search" type="button" class="text-button" hidden>Retry search</button>
-          <p id="source-mix" class="source-mix" hidden></p>
-          <p id="no-events" class="empty" hidden></p>
-          <div class="table-wrap" id="ledger-table" hidden>
-            <table role="table" aria-labelledby="ledger-title">
-              <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Transfer</th><th scope="col" role="columnheader">Amount</th><th scope="col" role="columnheader">Route</th><th scope="col" role="columnheader">Evidence</th></tr></thead>
-              <tbody id="event-rows" role="rowgroup"></tbody>
-            </table>
-          </div>
-          <div id="identifier-box" class="identifier-box" hidden><h3>Query identifiers</h3><ul id="identifiers"></ul></div>
-          <details id="record-detail" hidden>
-            <summary id="source-summary">Selected source record</summary>
-            <pre id="record-json"></pre>
-            <button id="return-record" class="text-button" type="button">Return to transfer</button>
-          </details>
-          <button id="export-search" class="text-button export-search" type="button" hidden>Export indexed evidence ↓</button>
-          <p id="export-help" class="operation-status export-help" role="status" hidden></p>
-        </section>
-        <aside class="panel crawl-panel" aria-labelledby="import-title">
+        </details>
+        <p id="coverage" class="coverage">Reading the local index…</p>
+        <button id="retry-search" type="button" class="text-button export-help" hidden>Retry search</button>
+        <p id="source-mix" class="source-mix" hidden></p>
+        <p id="no-events" class="empty" hidden></p>
+        <div class="table-wrap ledger" id="ledger-table" hidden>
+          <table role="table" aria-labelledby="ledger-title">
+            <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Transfer</th><th scope="col" role="columnheader">Amount</th><th scope="col" role="columnheader">Route</th><th scope="col" role="columnheader">Evidence</th></tr></thead>
+            <tbody id="event-rows" role="rowgroup"></tbody>
+          </table>
+        </div>
+        <div class="pager">
+          <button id="previous-page" type="button" class="text-button" hidden>Previous page</button>
+          <button id="next-page" type="button" class="text-button" hidden>Next page</button>
+          <button id="export-search" class="text-button export-search" type="button" hidden>Export indexed evidence</button>
+        </div>
+        <p id="export-help" class="operation-status export-help" role="status" hidden></p>
+        <div id="identifier-box" class="identifier-box" hidden><h3>Query identifiers</h3><ul id="identifiers"></ul></div>
+        <details id="record-detail" hidden>
+          <summary id="source-summary">Selected source record</summary>
+          <pre id="record-json"></pre>
+          <button id="return-record" class="text-button" type="button">Return to transfer</button>
+        </details>
+      </section>
+      <section class="panel crawl-panel" aria-labelledby="import-title">
+        <div>
           <h2 id="import-title">Import a block window</h2>
           <p>Read supported transfers for one address in a small window of finalized Ethereum blocks.</p>
-          <p id="rpc-help" class="provider-note">Checking the server’s RPC configuration…</p>
-          <form id="crawl-form" aria-describedby="rpc-help">
-            <label for="crawl-address">Wallet or contract address</label>
-            <input id="crawl-address" placeholder="0x…" pattern="0x[0-9a-fA-F]{40}" required autocomplete="off">
-            <label for="crawl-end">End block (optional)</label>
-            <input id="crawl-end" type="number" min="0" step="1" placeholder="Latest finalized block">
-            <label for="blocks">Finalized blocks to read</label>
-            <select id="blocks"><option value="2">2 blocks</option><option value="8" selected>8 blocks</option></select>
-            <button class="primary" id="crawl-button" type="submit" disabled>Import transfers</button>
-          </form>
+          <div class="provider-note"><p id="rpc-help">Checking the server’s RPC configuration…</p><pre id="rpc-command" hidden>python3 app.py --public-rpc</pre></div>
+        </div>
+        <form id="crawl-form" aria-describedby="rpc-help">
+          <label for="crawl-address">Wallet or contract address</label>
+          <input id="crawl-address" placeholder="0x…" pattern="0x[0-9a-fA-F]{40}" required autocomplete="off" spellcheck="false">
+          <label for="crawl-end">End block (optional)</label>
+          <input id="crawl-end" type="number" min="0" step="1" placeholder="Latest finalized block">
+          <label for="blocks">Finalized blocks to read</label>
+          <select id="blocks"><option value="2">2 blocks</option><option value="8" selected>8 blocks</option></select>
+          <button class="primary" id="crawl-button" type="submit" disabled>Import transfers</button>
           <p id="crawl-result" role="status" class="operation-status" hidden></p>
-        </aside>
-      </div>
+        </form>
+      </section>
     </section>
     <section id="view-transfer-review" class="view" aria-labelledby="transfer-review-title" hidden>
       <h1 id="transfer-review-title" tabindex="-1">Balancer Vault transfer review</h1>
@@ -147,7 +174,6 @@
       <p id="label-status" role="status" class="operation-status"></p>
       <div id="label-list" class="label-grid"></div>
     </section>
-<section id="view-case" class="view" aria-labelledby="case-title" hidden><div class="section-head"><h1 id="case-title" tabindex="-1">Reconcile a fictional declaration</h1><button id="export" class="secondary">Export evidence ↓</button></div><p class="boundary"><span class="pill amber">SYNTHETIC CASE</span>Fictional FIFO example. No approved country pack. No live taxpayer data.</p><div id="case-summary" class="metrics"></div><div class="case-grid"><section class="panel"><div class="panel-title"><h3>Calculation record</h3><span class="pill" id="case-state">Loading</span></div><dl id="case-facts" class="facts"></dl><div id="case-issues"></div><details><summary>Full calculation and lineage</summary><pre id="case-json"></pre></details></section><section class="panel"><div class="eyebrow">HUMAN REVIEW</div><h3>Record the next step.</h3><p>This records a research review only. It cannot issue a notice, determine liability, or open an enforcement action.</p><form id="review-form"><label for="decision">Review decision</label><select id="decision"><option value="needs_data">More data needed</option><option value="reviewed">Research review recorded</option></select><label for="review-note">Reason / next step</label><textarea id="review-note" maxlength="500" aria-describedby="note-limit" rows="4" required placeholder="Record what was checked and what is missing. Do not enter personal taxpayer data."></textarea><small id="note-limit">Up to 500 characters; fictional case notes only.</small><button class="primary" type="submit">Save review</button></form><p id="review-result" class="fine"></p></section></div><section class="panel simulation-panel"><div><div class="eyebrow">FICTIONAL WHAT-IF</div><h3>Change the declaration. Re-run the comparison.</h3><p>Keep the synthetic transaction history fixed and adjust the declared amounts. This preview is not saved and never changes the baseline case, its review, or its evidence export.</p></div><form id="simulate-form"><div class="simulation-inputs"><div><label for="simulate-gains">Declared gains · USD</label><input id="simulate-gains" inputmode="decimal" value="2000" required pattern="-?[0-9]+(\.[0-9]+)?" maxlength="60"></div><div><label for="simulate-income">Declared income · USD</label><input id="simulate-income" inputmode="decimal" value="100" required pattern="[0-9]+(\.[0-9]+)?" maxlength="60"></div></div><button type="submit" class="secondary">Calculate preview ↗</button></form><div id="simulate-result" aria-live="polite" hidden></div></section></section>
-<section id="view-scope" class="view" aria-labelledby="scope-title" hidden><h1 id="scope-title" tabindex="-1">Coverage &amp; limits</h1><div class="scope-grid"><article class="panel"><h3>Observed, not inferred</h3><p>Live crawling covers bounded Ethereum block windows and supported transfer records. Internal calls, complete lifetime history, offchain accounts and other chains are outside this v1.</p></article><article class="panel"><h3>An address is not a person</h3><p>Public labels and identifiers provide context. Vision does not identify individuals or turn transaction relationships into ownership claims.</p></article><article class="panel"><h3>No price, no conclusion</h3><p>The sample reconciliation uses explicit synthetic sources and a fictional FIFO pack. Missing basis or price inputs must block a complete calculation, not become zero.</p></article><article class="panel"><h3>A research foundation</h3><p>Before real casework: lawful data access, licensed feeds, approved jurisdiction rules, security controls, independent testing and accountable human review.</p></article></div></section>
-
-<footer>Vision · Local research workspace <span>v1.4</span></footer></div></main></body></html>
+<section id="view-case" class="view" aria-labelledby="case-title" hidden><div class="section-head"><h1 id="case-title" tabindex="-1">Reconcile a fictional declaration</h1><button id="export" class="secondary">Export evidence</button></div><p class="boundary"><span class="pill amber">Synthetic case</span>Fictional FIFO example. No approved country pack. No live taxpayer data. <a class="note-link" href="/static/report.html">Read the fictional case</a></p><div id="case-summary" class="metrics"></div><div class="case-grid"><section class="panel"><div class="panel-title"><h2>Calculation record</h2><span class="pill" id="case-state">Loading</span></div><dl id="case-facts" class="facts"></dl><div id="case-issues"></div><details><summary>Full calculation and lineage</summary><pre id="case-json"></pre></details></section><section class="panel"><h2>Record the next step</h2><p>This records a research review only. It cannot issue a notice, determine liability, or open an enforcement action.</p><form id="review-form"><label for="decision">Review decision</label><select id="decision"><option value="needs_data">More data needed</option><option value="reviewed">Research review recorded</option></select><label for="review-note">Reason / next step</label><textarea id="review-note" maxlength="500" aria-describedby="note-limit" rows="4" required placeholder="Record what was checked and what is missing. Do not enter personal taxpayer data."></textarea><small id="note-limit">Up to 500 characters; fictional case notes only.</small><button class="primary" type="submit">Save review</button></form><p id="review-result" class="fine"></p></section></div><section class="panel simulation-panel"><div><h2>Change the declaration and compare again</h2><p>Keep the synthetic transaction history fixed and adjust the declared amounts. This preview is not saved and never changes the baseline case, its review, or its evidence export.</p></div><form id="simulate-form"><div class="simulation-inputs"><div><label for="simulate-gains">Declared gains · USD</label><input id="simulate-gains" inputmode="decimal" value="2000" required pattern="-?[0-9]+(\.[0-9]+)?" maxlength="60"></div><div><label for="simulate-income">Declared income · USD</label><input id="simulate-income" inputmode="decimal" value="100" required pattern="[0-9]+(\.[0-9]+)?" maxlength="60"></div></div><button type="submit" class="secondary">Calculate preview</button></form><div id="simulate-result" aria-live="polite" hidden></div></section></section>
+<section id="view-scope" class="view" aria-labelledby="scope-title" hidden><h1 id="scope-title" tabindex="-1">Coverage &amp; limits</h1><div class="scope-grid"><article class="panel"><h2>Observed, not inferred</h2><p>Live crawling covers bounded Ethereum block windows and supported transfer records. Internal calls, complete lifetime history, offchain accounts and other chains are outside its scope.</p></article><article class="panel"><h2>An address is not a person</h2><p>Public labels and identifiers provide context. Vision does not identify individuals or turn transaction relationships into ownership claims.</p></article><article class="panel"><h2>No price, no conclusion</h2><p>The sample reconciliation uses explicit synthetic sources and a fictional FIFO pack. Missing basis or price inputs must block a complete calculation, not become zero.</p></article><article class="panel"><h2>A research foundation</h2><p>Before real casework: lawful data access, licensed feeds, approved jurisdiction rules, security controls, independent testing and accountable human review.</p></article></div></section>
+<footer>Vision <span id="version"></span>. Local research workspace.</footer></div></main></body></html>

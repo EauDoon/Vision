@@ -17,7 +17,7 @@ INPUTS = (*BASE, "decision.json", "reply.json")
 
 
 def run(folder, *args):
-    return subprocess.run([sys.executable,str(CLI),*args],cwd=folder,text=True,capture_output=True,timeout=20)
+    return subprocess.run([sys.executable,str(CLI),*args],cwd=folder,encoding="utf-8",capture_output=True,timeout=20)
 
 
 def ok(folder, *args):

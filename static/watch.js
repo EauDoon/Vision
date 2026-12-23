@@ -2,9 +2,11 @@
 
 const $ = id => document.getElementById(id);
 const demoAddress = "0x" + "11".repeat(20);
+const sampleToken = "0x" + "44".repeat(20);
 const params = new URLSearchParams(location.search);
 let watchId = Number(params.get("watch")) || null;
 let caseId = Number(params.get("case")) || null;
+let prefill = params.get("address");
 let watch = null;
 let currentCase = null;
 const noteDrafts = new Map();
@@ -65,8 +67,8 @@ function listen(id, event, action) {
   });
 }
 
-function button(label, action) {
-  const node = el("button", label);
+function button(label, action, className) {
+  const node = el("button", label, className);
   node.type = "button";
   node.addEventListener("click", () => perform(action));
   return node;
@@ -87,12 +89,25 @@ function sourceForm() {
   $("watch-start").value = demo ? "1100000" : "";
   $("watch-end").value = demo ? "1100007" : "";
   $("source-help").textContent = demo
-    ? "The sample contains six fictional transfers in blocks 1100000–1100007."
+    ? "The sample contains six fictional transfers in blocks 1100000 to 1100007."
     : "Enter a public Ethereum address and up to 128 finalized blocks. The server uses its configured read-only provider.";
 }
 
+// Rules store raw integers, so the raw value always stays beside the readable one.
+function amountText(raw, asset, live = watch?.source !== "synthetic") {
+  const contract = /^0x[0-9a-f]{40}$/i.test(asset) ? asset.toLowerCase() : null;
+  const shown = VisionFormat.amount(raw, {asset, contract, live}).text;
+  return shown.endsWith("raw units") ? raw + " raw " + asset : shown + " (" + raw + " raw)";
+}
+
+function hintMinimum() {
+  const raw = $("min-raw").value.trim();
+  $("min-hint").textContent = /^[0-9]+$/.test(raw) && $("asset").value.trim() ?
+    "Minimum: " + amountText(raw, $("asset").value.trim()) : "Enter a whole number in the asset’s smallest unit.";
+}
+
 function ranges(items) {
-  return items.map(([lo, hi]) => lo === hi ? String(lo) : lo + "–" + hi).join(", ") || "None";
+  return items.map(([lo, hi]) => lo === hi ? String(lo) : lo + " to " + hi).join(", ") || "None";
 }
 
 function coverage(list, data) {
@@ -115,8 +130,11 @@ function drawWatch(changed) {
   $("rename").value = watch.name;
   $("archive").textContent = watch.archived ? "Restore watch" : "Archive watch";
   $("scope").textContent = (watch.source === "synthetic" ? "Fictional sample" : "Ethereum mainnet RPC") +
-    " · " + watch.address + " · blocks " + watch.start + "–" + watch.end;
+    " · " + watch.address + " · blocks " + watch.start + " to " + watch.end;
   $("watch-state").textContent = watch.archived ? "Archived" : watch.state;
+  $("progress-bar").max = c.requested_blocks;
+  $("progress-bar").value = c.observed_blocks;
+  hintMinimum();
   $("progress").textContent = c.observed_blocks + " / " + c.requested_blocks;
   $("count").textContent = String(c.event_count);
   $("next").textContent = watch.state === "complete" ? "Finished" : String(watch.next_block);
@@ -158,7 +176,7 @@ async function compareDraft(rule) {
     const list = el("ul");
     for (const row of impact[key]) {
       list.append(el("li", "Block " + row.block_number + " · " + row.direction + " · " +
-        row.raw_amount + " raw " + row.asset + " · " + row.event_id));
+        amountText(row.raw_amount, row.asset) + " · " + row.event_id));
     }
     details.append(list);
     output.append(details);
@@ -220,7 +238,7 @@ listen("map-rules", "click", async () => {
       for (const row of rows) {
         const rules = row.rule_ids.map(id => names.get(id));
         list.append(el("li", "Block " + row.block_number + " · " + row.event_id + " · " + row.direction +
-          " · " + row.asset + " · " + row.raw_amount + " raw" + (rules.length ? " · " + rules.join(", ") : "")));
+          " · " + amountText(row.raw_amount, row.asset) + (rules.length ? " · " + rules.join(", ") : "")));
       }
       group.append(list);
     }
@@ -247,7 +265,7 @@ async function drawRules() {
   if (!rows.length) list.append(el("li", "No rules saved for this watch.", "empty"));
   for (const rule of rows) {
     const item = el("li");
-    item.append(el("strong", rule.name), el("p", rule.direction + " · " + rule.asset + " · minimum " + rule.min_raw + " raw units"));
+    item.append(el("strong", rule.name), el("p", rule.direction + " · minimum " + amountText(rule.min_raw, rule.asset)));
     const pending = rule.pending_blocks ? " · pending " + ranges(rule.pending_ranges) : "";
     item.append(el("p", (report.coverage.observed_blocks - rule.pending_blocks) + " of " +
       report.coverage.observed_blocks + " saved blocks evaluated" + pending));
@@ -371,28 +389,9 @@ async function drawAlerts(append = false) {
     selection.append(box, "Select alert #" + row.id);
     item.append(selection);
     item.append(el("strong", row.rule_name + " · " + row.status),
-      el("p", "Block " + row.block_number + " · " + row.direction + " · " + row.raw_amount + " raw " + row.asset),
+      el("p", "Block " + row.block_number + " · " + row.direction + " · " + amountText(row.raw_amount, row.asset)),
       el("p", row.event_id, "mono"));
     const actions = el("div", undefined, "actions");
-    actions.append(button("All alerts for this event", async () => {
-      $("inbox-rule").value = $("inbox-filter").value = $("inbox-linked").value = "";
-      setAlertEvent(row.event_id);
-      await drawAlerts();
-      return "Showing all rules and statuses for " + row.event_id + ".";
-    }));
-    actions.append(button("Find cases for this event", async () => {
-      $("case-filters").reset();
-      $("case-event").value = row.event_id;
-      await searchCases();
-      $("cases").scrollIntoView({block:"nearest"});
-      return "Showing investigations linked to " + row.event_id + ".";
-    }));
-    actions.append(button("View block evidence", async () => {
-      $("seek-start").value = $("seek-end").value = row.block_number;
-      await replay();
-      $("replay-output").scrollIntoView({block:"center"});
-      return "Opened saved block evidence.";
-    }));
     for (const [value, label] of [["reviewed","Mark reviewed"],["dismissed","Dismiss"],["new","Return to new"]]) {
       if (row.status === value) continue;
       actions.append(button(label, async () => {
@@ -401,6 +400,25 @@ async function drawAlerts(append = false) {
         return "Alert marked " + value + ".";
       }));
     }
+    actions.append(button("All alerts for this event", async () => {
+      $("inbox-rule").value = $("inbox-filter").value = $("inbox-linked").value = "";
+      setAlertEvent(row.event_id);
+      await drawAlerts();
+      return "Showing all rules and statuses for " + row.event_id + ".";
+    }, "quiet"));
+    actions.append(button("Find cases for this event", async () => {
+      $("case-filters").reset();
+      $("case-event").value = row.event_id;
+      await searchCases();
+      $("cases").scrollIntoView({block:"nearest"});
+      return "Showing investigations linked to " + row.event_id + ".";
+    }, "quiet"));
+    actions.append(button("View block evidence", async () => {
+      $("seek-start").value = $("seek-end").value = row.block_number;
+      await replay();
+      $("replay-output").scrollIntoView({block:"center"});
+      return "Opened saved block evidence.";
+    }, "quiet"));
     item.append(actions);
     if (row.case_id) {
       item.append(button("View case #" + row.case_id, () => selectCase(row.case_id)));
@@ -474,7 +492,7 @@ async function showCase() {
     '.json --title "Case review" --by "Desk name" --purpose "Reason for review" --question ' +
     firstAlert + ' "Question for this alert" --output handoff.json';
   $("history").replaceChildren(...detail.history.map(entry =>
-    el("li", entry.at + " · " + entry.action + (entry.text ? " · " + entry.text : "") + (entry.alert_id ? " · alert #" + entry.alert_id : ""))));
+    el("li", VisionFormat.time(entry.at) + " · " + entry.action + (entry.text ? " · " + entry.text : "") + (entry.alert_id ? " · alert #" + entry.alert_id : ""))));
   $("evidence").replaceChildren(...detail.alerts.map(alert => {
     const item = el("li");
     item.append(el("strong", "Alert #" + alert.id + " · " + alert.rule.name), evidenceDetails(alert.evidence));
@@ -514,7 +532,8 @@ async function load() {
   const pending = counts.filter(row => row.new_alerts || row.open_cases);
   $("workload").textContent = "Watches with new alerts or open cases (including archived) · " + pending.length;
   if (!saved) $("watch-pending").replaceChildren();
-  $("new-watch").open = !saved;
+  $("new-watch").open = !saved || Boolean(prefill);
+  $("first-run").hidden = watches.some(w => w.source === "synthetic");
   $("selected").hidden = !saved;
   if (!saved) {
     watchId = caseId = null;
@@ -615,7 +634,10 @@ function draftRule() {
   return {watch_id:watchId, direction:$("direction").value, asset:$("asset").value, min_raw:$("min-raw").value};
 }
 
-$("rule-form").addEventListener("input", () => $("draft-result").replaceChildren());
+$("rule-form").addEventListener("input", () => {
+  $("draft-result").replaceChildren();
+  hintMinimum();
+});
 listen("preview-rule","click",async () => {
   const output = $("draft-result");
   output.replaceChildren();
@@ -629,7 +651,7 @@ listen("preview-rule","click",async () => {
     const list = el("ul");
     for (const row of result.matches) {
       list.append(el("li", "Block " + row.block_number + " · " + row.direction + " · " +
-        row.raw_amount + " raw · " + row.event_id));
+        amountText(row.raw_amount, $("asset").value.trim()) + " · " + row.event_id));
     }
     details.append(list);
     output.append(details);
@@ -718,5 +740,52 @@ listen("case-state","click",async () => {
   return "Case status saved.";
 });
 
+listen("sample-setup","click",async () => {
+  const saved = await api("create",{name:"Sample investigation",source:"synthetic",
+    address:demoAddress,start:1100000,end:1100007});
+  watchId = saved.id;
+  caseId = null;
+  let failure = "";
+  try {
+    await api("rule",{watch_id:watchId,name:"Any incoming ETH",direction:"in",asset:"native",min_raw:"1"});
+    await api("rule",{watch_id:watchId,name:"10 UNIT or more, either way",direction:"any",asset:sampleToken,min_raw:"10000000"});
+    for (let state = ""; state !== "complete";) {
+      const result = await api("advance",{watch_id:watchId});
+      if (result.state === "failed") throw new Error(result.last_error);
+      state = result.state;
+    }
+  } catch (error) {
+    failure = error.message;
+  }
+  await load();
+  if (failure) throw new Error("The sample watch is saved, but its setup stopped. " + failure);
+  $("inbox").scrollIntoView({block:"start"});
+  return "Sample ready. Its alerts wait in the inbox: mark one reviewed, or open a case from it.";
+});
+
+// The explorer and dossier link here with an address to watch.
+function fillFromLink() {
+  if (!prefill) return "";
+  $("watch-source").value = params.get("source") === "synthetic" ? "synthetic" : "rpc";
+  sourceForm();
+  const sample = $("watch-source").value === "synthetic";
+  if (!sample) $("watch-address").value = prefill;
+  $("new-watch").open = true;
+  $("new-watch").scrollIntoView({block:"nearest"});
+  const matches = !sample || prefill.toLowerCase() === demoAddress;
+  prefill = null;
+  return matches ? "Name the watch and choose its blocks, then save." :
+    "The sample covers one address only. The form shows that address.";
+}
+
+const nav = document.querySelector(".sidebar nav");
+nav.scrollLeft = nav.querySelector(".active").offsetLeft - 12;
 sourceForm();
-perform(load);
+hintMinimum();
+perform(async () => {
+  // Names and units are a display aid. The workspace also works without them.
+  await fetch("/api/labels").then(response => response.ok ? response.json() : {labels: []})
+    .then(data => VisionFormat.setDirectory(data.labels)).catch(() => {});
+  await load();
+  return fillFromLink();
+});

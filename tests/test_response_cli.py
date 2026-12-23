@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def cli(folder, *args):
     return subprocess.run([sys.executable, str(ROOT/"incident_handoff.py"), *map(str, args)],
-                          cwd=folder, capture_output=True, text=True, timeout=10)
+                          cwd=folder, capture_output=True, encoding="utf-8", timeout=10)
 
 
 def checksum(obj):

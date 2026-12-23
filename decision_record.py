@@ -167,7 +167,7 @@ def _validate(record):
         raise ValueError("A decision requires two distinct verified returns.")
     entries = record["entries"]
     if type(entries) is not list or not 1 <= len(entries) <= MAX_QUESTIONS:
-        raise ValueError("Decisions must include 1–12 entries.")
+        raise ValueError("Decisions must include 1 to 12 entries.")
     for n, entry in enumerate(entries, 1):
         _check_entry(entry, bound=True)
         if entry["number"] != n:

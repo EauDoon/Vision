@@ -4,6 +4,28 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Use, change and share Vision under the MIT license.
+
+Use one layout and navigation on every workbench screen, in light and dark themes, from 320 pixels up.
+
+See readable amounts, dates and party names in the explorer, dossier and watch pages. Raw integers stay in the records and exports. Decimals for nine well-known live contracts come from the sourced label directory, by exact address.
+
+Read an address dossier as charts: the largest counterparties and the running net flow of each asset. A rejected form now returns the form with your entries instead of raw JSON.
+
+Search first: results open above the import form, and the less common ledger filters sit behind **Filters**. An address search names the address and links to its dossier and a new watch.
+
+Build a complete sample investigation with one button.
+
+Import real blocks with `python3 app.py --public-rpc`. The keyless public endpoint stays off unless you ask for it.
+
+Search large indexes faster. On 200,000 events an exact address, hash or block lookup took 151 to 176 ms before and takes under 4 ms now.
+
+Fix the watch page and an unscoped search on Python 3.10, where every request without a query string failed.
+
+Print case comparisons and handoff reports to a redirected Windows console, which failed on the arrow character.
+
+Open `/watch` and `/dossier/` without a 404, and enter `native` for ETH in the dossier as in the explorer.
+
 Page through indexed transfers oldest first and export a UTC timeline of running raw net flows for each asset in an address dossier.
 
 Group matching alerts by transfer and look up investigations by an attached alert’s rule.

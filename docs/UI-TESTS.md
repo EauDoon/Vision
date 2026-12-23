@@ -13,7 +13,12 @@ python -m venv .venv-ui
 python -m pip install playwright==1.65.2
 python -m playwright install chromium
 python tests/ui_smoke.py
+python tests/workbench_ui.py
 ```
+
+`workbench_ui.py` takes a few seconds. It covers the shared navigation, the address panel, the
+dossier charts and form errors, the one-click sample, text contrast in light and dark, and
+overflow at five widths.
 
 Windows: activate with `.venv-ui\Scripts\activate` instead. Browser installation
 may require additional OS libraries; follow Playwright's official installation

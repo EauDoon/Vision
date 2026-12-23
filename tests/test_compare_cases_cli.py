@@ -43,7 +43,7 @@ class ComparisonCommand(unittest.TestCase):
 
     def compare(self, left, right, mode="json", *options):
         return subprocess.run([sys.executable, str(ROOT / "compare_cases.py"), str(left), str(right),
-                               "--format", mode, *options], cwd=self.folder, capture_output=True, text=True, timeout=10)
+                               "--format", mode, *options], cwd=self.folder, capture_output=True, encoding="utf-8", timeout=10)
 
     def test_series_preserves_reverse_step_and_verifies_all_files_before_writing(self):
         options = ["--then", self.before]

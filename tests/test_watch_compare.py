@@ -1,6 +1,7 @@
 """Case export comparison through actual local watches and independently verified packet variants."""
 import copy
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -94,8 +95,9 @@ class CaseComparison(unittest.TestCase):
             return path
 
         def run(*args):
-            return subprocess.run([sys.executable, str(program), *args], cwd=folder,
-                                  text=True, capture_output=True, timeout=10)
+            # A redirected Windows console uses a code page without arrows.
+            return subprocess.run([sys.executable, str(program), *args], cwd=folder, encoding="utf-8",
+                                  env={**os.environ, "PYTHONIOENCODING": "cp1252"}, capture_output=True, timeout=10)
 
         first = save("first.json", self.first)
         alert = self.first["case"]["alerts"][0]["id"]

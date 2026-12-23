@@ -73,7 +73,7 @@ def _id(value):
 
 def _text(value, label, maximum):
     if not isinstance(value, str) or not 1 <= len(value.strip()) <= maximum:
-        raise ValueError(f"{label} must contain 1–{maximum} characters.")
+        raise ValueError(f"{label} must contain 1 to {maximum} characters.")
     value = value.strip()
     if any((ord(c) < 32 and c not in "\n\t") or 0xD800 <= ord(c) <= 0xDFFF for c in value):
         raise ValueError(f"{label} contains invalid characters.")
@@ -124,7 +124,7 @@ def _case(db, case_id):
 
 def _page(before_id, limit):
     if type(limit) is not int or not 1 <= limit <= 200:
-        raise ValueError("Page size must be 1–200.")
+        raise ValueError("Page size must be 1 to 200.")
     return _id(before_id) if before_id is not None else None
 
 
@@ -487,7 +487,7 @@ class Casework:
     def _selection(db, watch_id, alert_ids):
         _scope(db, watch_id)
         if not isinstance(alert_ids, list) or not 1 <= len(alert_ids) <= MAX_LINKS:
-            raise ValueError(f"Select 1–{MAX_LINKS} alerts.")
+            raise ValueError(f"Select 1 to {MAX_LINKS} alerts.")
         if len({_id(value) for value in alert_ids}) != len(alert_ids):
             raise ValueError("Select each alert once.")
         rows = [_alert(db, ident) for ident in alert_ids]

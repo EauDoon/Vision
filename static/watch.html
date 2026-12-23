@@ -3,23 +3,44 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>Watch investigations · Vision</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/watch.css">
+  <script defer src="/static/format.js"></script>
   <script defer src="/static/watch.js"></script>
 </head>
 <body>
 <a class="skip" href="#workspace">Skip to workspace</a>
 <aside class="sidebar">
-  <a class="brand" href="/" aria-label="Vision home"><span class="brand-mark" aria-hidden="true">V</span>vision</a>
-  <nav aria-label="Workspace"><a class="nav-item" href="/">Chain explorer</a><a class="nav-item active" href="/watch/" aria-current="page">Watch investigations</a><a class="nav-item" href="/dossier">Address flow dossier</a><a class="nav-item" href="/replay/">Replay dashboard</a></nav>
-  <div class="sidebar-bottom">Local SQLite workspace<p>Read-only Ethereum research</p></div>
+  <a class="brand" href="/" aria-label="Vision home"><svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true" fill="none"><path d="M2 16 9 6h14l7 10-7 10H9z" stroke="currentColor" stroke-width="2"/><path d="m7 16 5-6h8l5 6-5 6h-8z" stroke="currentColor" stroke-width="1.6"/><circle cx="16" cy="16" r="3.4" fill="currentColor"/></svg>Vision</a>
+  <nav aria-label="Workspace">
+    <p class="nav-group">Investigate</p>
+    <a href="/#explore" class="nav-item" data-view="explore">Chain explorer</a>
+    <a href="/dossier" class="nav-item">Address flow dossier</a>
+    <a href="/watch/" class="nav-item active" aria-current="page">Watch investigations</a>
+    <p class="nav-group">Verify</p>
+    <a href="/#transfer-review" class="nav-item" data-view="transfer-review">Vault transfer review</a>
+    <a href="/replay/" class="nav-item">Replay dashboard</a>
+    <a href="/replay/atlas.html" class="nav-item">Evidence atlas</a>
+    <p class="nav-group">Reference</p>
+    <a href="/#labels" class="nav-item" data-view="labels">Label directory</a>
+    <a href="/#case" class="nav-item" data-view="case">Reconciliation</a>
+    <a href="/#scope" class="nav-item" data-view="scope">Coverage &amp; limits</a>
+  </nav>
+  <div class="sidebar-bottom">Read-only Ethereum research<p>Runs on this computer. No wallet connection or signing.</p></div>
 </aside>
 <main id="workspace" tabindex="-1">
   <div class="content watch">
-    <header><h1>Watch investigations</h1><p class="lede">Collect a bounded block range, review transfer alerts, and keep the evidence behind each investigation.</p></header>
+    <header><h1>Watch investigations</h1><p class="lede">Collect a block range for one address, set rules on its transfers, and turn the alerts into cases that keep their evidence.</p></header>
     <p id="message" role="status" aria-live="polite"></p>
     <noscript>Enable JavaScript to use the local watch workspace.</noscript>
+    <section id="first-run" class="panel" aria-labelledby="first-title" hidden>
+      <div><h2 id="first-title">See a complete investigation</h2>
+        <p>Vision creates a watch on the fictional sample, adds two rules, collects all eight blocks and fills the inbox. No provider is needed.</p></div>
+      <button id="sample-setup" type="button" class="primary">Set up the sample</button>
+    </section>
     <section class="panel" aria-labelledby="list-title">
       <div class="section-head"><h2 id="list-title">Watchlist</h2><button id="refresh" type="button">Refresh workspace</button></div>
       <label for="watches">Saved watch</label><select id="watches"><option value="">Choose a watch</option></select>
@@ -38,20 +59,18 @@
       </details>
     </section>
     <div id="selected" hidden>
-      <section class="panel"><div class="section-head"><h2 id="watch-heading">Collection</h2><span id="watch-state" class="pill"></span></div>
+      <nav class="section-nav" aria-label="Watch sections"><a href="#collection">Collection</a><a href="#alert-rules">Alert rules</a><a href="#inbox">Alert inbox</a><a href="#investigations">Investigations</a><a href="#blocks">Saved blocks</a></nav>
+      <section id="collection" class="panel"><div class="section-head"><h2 id="watch-heading">Collection</h2><span id="watch-state" class="pill"></span></div>
         <p id="scope" class="mono"></p>
         <details><summary>Manage watch</summary><form id="rename-form" class="row"><label>Watch name<input id="rename" required maxlength="80"></label><button type="submit">Rename watch</button></form><button id="archive" type="button">Archive watch</button></details><p id="failure" class="error"></p>
-        <dl class="metrics"><div><dt>Blocks observed</dt><dd id="progress"></dd></div><div><dt>Observed events</dt><dd id="count"></dd></div><div><dt>Next block</dt><dd id="next"></dd></div></dl>
+        <dl class="metrics"><div><dt>Blocks observed</dt><dd id="progress"></dd></div><div><dt>Transfers observed</dt><dd id="count"></dd></div><div><dt>Next block</dt><dd id="next"></dd></div></dl>
+        <progress id="progress-bar" max="1" value="0" aria-label="Share of blocks observed"></progress>
         <div class="actions"><button id="advance" type="button" class="primary">Collect next window</button></div>
         <form id="schedule-form" class="row"><label>Local schedule<select id="cadence"><option value="0">Paused</option><option value="60">Every minute</option><option value="300">Every 5 minutes</option><option value="3600">Hourly</option><option value="86400">Daily</option></select></label><button type="submit">Save schedule</button></form>
         <p id="due"></p><h3>Block coverage</h3><dl id="coverage" class="ranges"></dl>
       </section>
-      <section class="panel"><h2>Seek and replay</h2><p>Read a slice of this watch from SQLite. Unobserved blocks have no transfer count.</p>
-        <form id="replay-form" class="row"><label>From block<input id="seek-start" type="number" min="0" step="1" required></label><label>Through block<input id="seek-end" type="number" min="0" step="1" required></label><button type="submit">Replay saved blocks</button></form>
-        <div id="replay-output" aria-live="polite"></div>
-      </section>
-      <section class="panel"><h2>Alert rules</h2>
-        <p>Amounts use the token’s smallest unit. Choose a single asset per rule. New windows are evaluated on collection. Enter a draft, then choose Compare with draft on an enabled rule to review a possible replacement.</p>
+      <section id="alert-rules" class="panel"><h2>Alert rules</h2>
+        <p>A rule covers one asset, with the minimum in its smallest unit. New windows are checked as they are collected. To test a change, enter a draft here and choose Compare with draft on an enabled rule.</p>
         <form id="copy-rules" hidden>
           <p>Copy all rules from another watch of the same source type. Enabled rules apply at the next collection. Existing alerts and evidence stay with the original watch.</p>
           <div class="row">
@@ -63,25 +82,28 @@
           <label>Rule name<input id="rule-name" maxlength="80" required placeholder="Large incoming ETH"></label>
           <label>Transfer direction<select id="direction"><option value="in">Incoming</option><option value="out">Outgoing</option><option value="self">Self-transfer</option><option value="any">Any direction</option></select></label>
           <label>Asset<input id="asset" value="native" required placeholder="native or 0x token contract"></label>
-          <label>Minimum raw amount<input id="min-raw" inputmode="numeric" value="1" pattern="[0-9]+" required></label>
-          <button type="submit">Save rule</button>
-          <button id="preview-rule" type="button">Preview on saved blocks</button>
+          <label>Minimum raw amount<input id="min-raw" inputmode="numeric" value="1" pattern="[0-9]+" required aria-describedby="min-hint"></label>
+          <p id="min-hint" class="wide"></p>
+          <div class="actions wide"><button type="submit" class="primary">Save rule</button>
+          <button id="preview-rule" type="button">Preview on saved blocks</button></div>
         </form>
         <div id="draft-result" role="status" class="mono"></div>
-        <button id="map-rules" type="button">Find gaps and overlaps</button>
         <div id="rule-map" aria-live="polite"></div>
-        <ul id="rules" class="records"></ul><button id="evaluate" type="button">Evaluate saved observations</button>
+        <ul id="rules" class="records"></ul>
+        <div class="actions"><button id="evaluate" type="button">Evaluate saved observations</button>
+        <button id="map-rules" type="button">Find gaps and overlaps</button></div>
       </section>
-      <section class="panel"><h2>Alert inbox</h2>
+      <section id="inbox" class="panel"><h2>Alert inbox</h2>
         <div class="fields"><label>Rule<select id="inbox-rule"><option value="">All rules</option></select></label>
           <label>Case attachment<select id="inbox-linked"><option value="">Any attachment</option><option value="no">Unattached</option><option value="yes">In a case</option></select></label>
           <label>Status<select id="inbox-filter"><option value="">All alerts</option><option value="new">New</option><option value="reviewed">Reviewed</option><option value="dismissed">Dismissed</option></select></label></div>
-        <label><input type="checkbox" id="group-events"> Group matching alerts by event</label>
+        <label class="check"><input type="checkbox" id="group-events"> Group matching alerts by event</label>
         <form id="alert-event-form" class="fields">
           <label>Alert event ID<input id="alert-event" type="search" maxlength="180" autocomplete="off"></label>
           <button type="submit">Filter alerts by event</button>
           <button type="button" id="clear-alert-event">Clear event</button>
         </form>
+        <div class="toolbar">
         <p id="selection-count" role="status">0 selected · choose up to 32 alerts</p>
         <div class="actions">
           <label>Selected alert status<select id="group-state"><option value="reviewed">Reviewed</option><option value="dismissed">Dismissed</option><option value="new">New</option></select></label>
@@ -92,10 +114,11 @@
           <label>Case title for selected alerts<input id="group-title" required maxlength="120"></label>
           <button id="group-open" type="submit" disabled>Open case from selection</button>
         </form>
+        </div>
         <ul id="alerts" class="records"></ul><button id="more-alerts" type="button" hidden>Load older alerts</button>
       </section>
-      <section class="panel"><h2>Investigations</h2>
-        <form class="fields" id="case-filters">
+      <section id="investigations" class="panel"><h2>Investigations</h2>
+        <form id="case-filters" class="fields">
           <label>Title or note<input id="case-search" type="search" maxlength="120" autocomplete="off"></label>
           <label>Exact event ID<input id="case-event" type="search" maxlength="180" autocomplete="off"></label>
           <label>Attached alert rule<select id="case-rule"><option value="">Any rule</option></select></label>
@@ -113,7 +136,12 @@
         <h3>Case history</h3><ol id="history"></ol>
         <button id="case-state" type="button"></button></article>
       </section>
+      <section id="blocks" class="panel"><h2>Saved blocks</h2><p>Read any slice of this watch from the local index. Unobserved blocks have no transfer count.</p>
+        <form id="replay-form" class="row"><label>From block<input id="seek-start" type="number" min="0" step="1" required></label><label>Through block<input id="seek-end" type="number" min="0" step="1" required></label><button type="submit">Replay saved blocks</button></form>
+        <div id="replay-output" aria-live="polite"></div>
+      </section>
     </div>
+    <footer>Vision. Local research workspace.</footer>
   </div>
 </main>
 </body></html>

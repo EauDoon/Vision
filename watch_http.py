@@ -72,7 +72,8 @@ def handle(handler, path, query, write):
             return handler.json(200, reads[action](number))
         if action == "export":
             return handler.json(200, cases.export(number), f"vision-investigation-{number}.json")
-        params = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=6)
+        # Strict parsing rejects an empty query on Python 3.10.
+        params = parse_qs(query, keep_blank_values=True, strict_parsing=bool(query), max_num_fields=6)
         if any(len(values) != 1 for values in params.values()):
             raise ValueError("Specify each filter once.")
         if action == "explain":

@@ -21,6 +21,21 @@ COVERAGE = ("Matches only locally indexed records, never complete wallet history
             "Reference labels describe contracts, not owners or counterparties.")
 FIELDS = ["id","tx_hash","block_number","block_hash","timestamp","kind","from_address","to_address",
           "asset","raw_amount","decimals","contract","log_index","status"]
+# Display decimals for well-known contracts, read on 23 Dec 2026 from the token
+# registry at this commit. Indexed events and exports keep the raw amount and a
+# null decimals field. A listed symbol never makes a lookalike contract match.
+TOKEN_REGISTRY = "https://github.com/trustwallet/assets/tree/bb183f793875162bf24b464831a8a80a3ca90381/blockchains/ethereum/assets"
+TOKENS = {
+    "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": ("USDC", 6, "USD Coin"),
+    "0xdac17f958d2ee523a2206206994597c13d831ec7": ("USDT", 6, "Tether"),
+    "0x6b175474e89094c44da98b954eedeac495271d0f": ("DAI", 18, "Dai"),
+    "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2": ("WETH", 18, "Wrapped Ether"),
+    "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599": ("WBTC", 8, "Wrapped Bitcoin"),
+    "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0": ("wstETH", 18, "Wrapped staked Ether"),
+    "0xae7ab96520de3a18e5e111b5eaab095312d7fe84": ("stETH", 18, "Lido staked Ether"),
+    "0x514910771af9ca656af840dff83e8264ecf986ca": ("LINK", 18, "Chainlink"),
+    "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984": ("UNI", 18, "Uniswap"),
+}
 LABELS = [
     (DEMO_ADDRESS,"Atlas sample wallet","fixture:vision/explorer-v1","Example wallet","synthetic"),
     (TREASURY,"Sample treasury","fixture:vision/explorer-v1","Example counterparty","synthetic"),
@@ -31,6 +46,8 @@ LABELS = [
     ("0x1f98431c8ad98523631ae4a59f267346ea31f984","Uniswap V3 Factory",
      "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments","Factory contract","reference"),
 ]
+LABELS += [(address, f"{name} ({symbol})", TOKEN_REGISTRY, "Token contract", "reference")
+           for address, (symbol, _, name) in TOKENS.items() if symbol != "USDC"]
 
 
 def now():
@@ -153,6 +170,38 @@ def transfer_ranges(asset, since, until, min_raw, max_raw):
     return where, args, bounds
 
 
+def _match(q, labels):
+    """Exact lookup clause for a normalized query, using one index per disjunct.
+
+    Every stored hash, address and event ID is lowercase. Choosing the columns
+    that can hold this kind of identifier keeps a busy index searchable.
+    """
+    if ADDRESS.fullmatch(q):
+        return "(from_address=? OR to_address=? OR contract=?)", [q] * 3
+    if HASH.fullmatch(q):
+        return "(tx_hash=? OR block_hash=?)", [q] * 2
+    terms, args = [], []
+    if re.fullmatch(r"0|[1-9][0-9]{0,15}", q):
+        terms.append("block_number=?")
+        args.append(int(q))
+    elif q.startswith("eip155:1/erc20:"):
+        terms.append("contract=?")
+        args.append(q[15:])
+    elif ":" in q:
+        terms.append("(dataset,id) IN (VALUES ('synthetic',?),('live',?))")
+        args += [q, q]
+    else:
+        terms.append("lower(asset)=? OR lower(kind)=?")
+        args += [q, q]
+    for label in labels:
+        # Synthetic label matches never confer meaning on real-chain addresses.
+        dataset = "synthetic" if label["dataset"] == "synthetic" else "live"
+        for column in ("from_address", "to_address", "contract"):
+            terms.append(f"({column}=? AND +dataset=?)")
+            args += [label["address"], dataset]
+    return "(" + " OR ".join(terms) + ")", args
+
+
 class Store:
     def __init__(self, path):
         self.path = Path(path)
@@ -169,6 +218,9 @@ class Store:
                 CREATE INDEX IF NOT EXISTS ev_sender ON events(from_address);
                 CREATE INDEX IF NOT EXISTS ev_receiver ON events(to_address);
                 CREATE INDEX IF NOT EXISTS ev_contract ON events(contract);
+                CREATE INDEX IF NOT EXISTS ev_block_hash ON events(block_hash);
+                CREATE INDEX IF NOT EXISTS ev_height ON events(block_number);
+                CREATE INDEX IF NOT EXISTS ev_newest ON events(timestamp DESC,dataset,id);
                 CREATE TABLE IF NOT EXISTS labels (
                     address TEXT NOT NULL, name TEXT NOT NULL, source TEXT NOT NULL,
                     category TEXT NOT NULL, dataset TEXT NOT NULL,PRIMARY KEY (dataset,address));
@@ -213,6 +265,17 @@ class Store:
             return {key: db.execute("SELECT COUNT(*) FROM "+table).fetchone()[0]
                     for key,table in (("events","events"),("labels","labels"),("crawls","scans"))}
 
+    def directory(self):
+        """Every label, with display decimals only where a sourced value exists."""
+        with self.db() as db:
+            rows = [dict(r) for r in db.execute("SELECT * FROM labels ORDER BY dataset,name")]
+        for row in rows:
+            if row["dataset"] == "reference" and row["address"] in TOKENS:
+                row["symbol"], row["decimals"], _ = TOKENS[row["address"]]
+            elif row["dataset"] == "synthetic" and row["address"] == TOKEN:
+                row["symbol"], row["decimals"] = "UNIT", 6
+        return rows
+
     def search(self, q, *, dataset=None, after=None, start=None, end=None, direction=None,
                peer=None, asset=None, min_raw=None, max_raw=None,
                since=None, until=None, order=None):
@@ -234,19 +297,16 @@ class Store:
             labq += " AND dataset=?"
             label_args.append("synthetic" if dataset == "synthetic" else "reference")
         labels = [dict(r) for r in db.execute("SELECT *"+labq+" ORDER BY dataset,name LIMIT 50", label_args)]
+        if q in ("eth", "ether"):
+            # The native asset's name also sits inside Tether, WETH and stETH. Keep whole words only.
+            labels = [row for row in labels if row["address"] not in TOKENS
+                      or q in re.findall(r"\w+", row["name"].lower())]
         where, args = " WHERE 1", []
         if q:
-            where = (" WHERE ((lower(id)=? OR lower(tx_hash)=? OR lower(block_hash)=? OR from_address=? "
-                     "OR to_address=? OR contract=? OR lower(asset)=? OR CAST(block_number AS TEXT)=? "
-                     "OR lower(kind)=?)")
-            args = [q]*9
-            for l in labels:
-                # Synthetic label matches never confer meaning on real-chain addresses.
-                where += " OR (dataset=? AND (?=from_address OR ?=to_address OR ?=contract))"
-                args += ["synthetic" if l["dataset"]=="synthetic" else "live",l["address"],l["address"],l["address"]]
-            where += ")"
+            clause, args = _match(q, labels)
+            where = " WHERE " + clause
         if dataset:
-            where += " AND dataset=?"
+            where += " AND +dataset=?"
             args.append(dataset)
         bounds = {}
         for field, value, operator in (("start", start, ">="), ("end", end, "<=")):
