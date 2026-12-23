@@ -168,6 +168,19 @@ class Dossier(unittest.TestCase):
                         return response.read().decode()
 
                 scope = "?tx=" + first["tx_hash"]
+                timeline = list(csv.DictReader(io.StringIO(get("/dossier-timeline.csv" + scope))))
+                self.assertEqual([r["id"] for r in timeline], ["fee", first["id"], "self", "unit"])
+                self.assertEqual([r["running_raw_net"] for r in timeline],
+                                 ["-7", "2499999999999999993", "2499999999999999993", "-42"])
+                self.assertEqual(timeline[2]["signed_raw_flow"], "0")
+                self.assertEqual(timeline[2]["raw_amount"], "19")
+                self.assertTrue(all(r["timestamp_utc"] == first["timestamp"] for r in timeline))
+                self.assertIn("/dossier-timeline.csv?", get("/dossier" + scope))
+                filtered = list(csv.DictReader(io.StringIO(get("/dossier-timeline.csv?start=1100002&asset=native:ETH"))))
+                self.assertEqual([r["running_raw_net"] for r in filtered],
+                                 ["-750000000000000000", "-625000000000000000"])
+                self.assertEqual(len(get("/dossier-timeline.csv?dataset=live").splitlines()), 1)
+                get("/dossier-timeline.csv?min_raw=1", 400)
                 rows = list(csv.DictReader(io.StringIO(get("/dossier-transactions.csv" + scope))))
                 self.assertEqual(len(rows), 2)
                 by_asset = {r["asset_id"]: r for r in rows}
