@@ -428,7 +428,7 @@ class Casework:
                 # Empty observed blocks advance their own rule cursors too.
                 yield from blocks.items()
 
-    def inbox(self, watch_id, status=None, before_id=None, limit=100, *, rule_id=None, linked=None, event=None):
+    def inbox(self, watch_id, status=None, before_id=None, limit=100, *, rule_id=None, linked=None, event=None, grouped=False):
         before_id = _page(before_id, limit)
         where, args = ["a.watch_id=?"], [watch_id]
         if event is not None:
@@ -443,14 +443,27 @@ class Casework:
         if status is not None:
             where.append("a.status=?")
             args.append(_choice(status, INBOX_STATES, "alert state"))
-        if before_id is not None:
+        select = ALERT_SELECT
+        tail = " ORDER BY a.id DESC"
+        if grouped:
+            # A single transfer may have matching rules on both sides of a
+            # page boundary. Apply the cursor to complete groups, never rows.
+            select = ("SELECT a.event_id, max(a.id) AS id, max(a.block_number) AS block_number, "
+                      "count(*) AS alerts, sum(a.status='new') AS new_alerts, "
+                      "count(DISTINCT l.case_id) AS cases" + ALERT_TABLES)
+            tail = " GROUP BY a.event_id"
+            if before_id is not None:
+                tail += " HAVING max(a.id) < ?"
+                args.append(before_id)
+            tail += " ORDER BY max(a.id) DESC"
+        elif before_id is not None:
             where.append("a.id<?")
             args.append(before_id)
         with self.store.db() as db:
             db.execute("BEGIN")
             _scope(db, watch_id)
-            return [dict(r) for r in db.execute(ALERT_SELECT + " WHERE " + " AND ".join(where)
-                                                + " ORDER BY a.id DESC LIMIT ?", (*args, limit))]
+            return [dict(r) for r in db.execute(select + " WHERE " + " AND ".join(where)
+                                                + tail + " LIMIT ?", (*args, limit))]
 
     def triage(self, alert_id, status):
         _choice(status, INBOX_STATES, "alert state")
@@ -568,13 +581,20 @@ class Casework:
                 _history(db, case_id, "reopened" if status == "open" else "closed")
             return _case(db, case_id)
 
-    def cases(self, watch_id, before_id=None, limit=100, *, status=None, q=None, event=None, context=False):
+    def cases(self, watch_id, before_id=None, limit=100, *, status=None, q=None, event=None, context=False, rule_id=None):
         before_id = _page(before_id, limit)
         where, args = ["c.watch_id=?"], [watch_id]
-        if event is not None:
-            where.append("EXISTS (SELECT 1 FROM case_links l JOIN case_alerts a ON a.id=l.alert_id "
-                         "WHERE l.case_id=c.id AND a.event_id=?)")
-            args.append(_text(event, "Event ID", 180))
+        if event is not None or rule_id is not None:
+            # Both filters must name the same attached alert.
+            linked = ["l.case_id=c.id"]
+            if event is not None:
+                linked.append("a.event_id=?")
+                args.append(_text(event, "Event ID", 180))
+            if rule_id is not None:
+                linked.append("a.rule_id=?")
+                args.append(_id(rule_id))
+            where.append("EXISTS (SELECT 1 FROM case_links l JOIN case_alerts a ON a.id=l.alert_id WHERE "
+                         + " AND ".join(linked) + ")")
         if status is not None:
             where.append("c.status=?")
             args.append(_choice(status, ("open", "closed"), "case state"))

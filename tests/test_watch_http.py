@@ -61,6 +61,30 @@ class WatchHTTP(unittest.TestCase):
         return self.ok("create", dict(name="Audit sample", source=source, address=DEMO_ADDRESS,
                        start=1100000, end=1100007))["id"]
 
+    def test_filter_cases_by_attached_rule_and_group_events_before_paging(self):
+        wid = self.watch()
+        for name in ("Alpha", "Beta"):
+            self.ok("rule", dict(watch_id=wid, name=name, asset="native", direction="any", min_raw="0"))
+        for _ in range(2):
+            self.ok("advance", {"watch_id": wid})
+        alerts = self.ok(f"inbox/{wid}")
+        path = f"inbox/{wid}?group=event"
+        rows = self.ok(path)
+        self.assertEqual(len(rows), 3)
+        self.assertEqual([row["alerts"] for row in rows], [2, 2, 2])
+        self.assertEqual(self.ok(path + "&before=" + str(rows[0]["id"])), rows[1:])
+        self.assertEqual(self.call(path.replace("event", "unknown"))[0], 400)
+        a, b = alerts[0], next(x for x in alerts if x["rule_id"] != alerts[0]["rule_id"]
+                               and x["event_id"] != alerts[0]["event_id"])
+        case = self.ok("open-many", dict(watch_id=wid, title="Cross check", alert_ids=[a["id"], b["id"]]))
+        self.ok("triage", dict(alert_id=a["id"], status="reviewed"))
+        self.assertEqual(self.ok(path)[0]["new_alerts"], 1)
+        self.assertEqual(self.ok(path + "&linked=yes")[0]["cases"], 1)
+        query = f"cases/{wid}?rule={a['rule_id']}&status=open&q=Cross"
+        self.assertEqual(self.ok(query + "&event=" + a["event_id"]), [case])
+        self.assertEqual(self.ok(query + "&event=" + b["event_id"]), [])
+        self.assertEqual(self.ok(query + "&context=yes&before=99&event=" + a["event_id"])[0]["id"], case["id"])
+
     def test_attach_selection_is_atomic_and_repeatable(self):
         wid = self.watch()
         for n in range(12):
@@ -240,7 +264,7 @@ class WatchHTTP(unittest.TestCase):
         self.assertEqual(self.ok(query + "&status=open"), [])
         self.assertEqual(self.ok(query + "&status=closed"), self.ok(f"cases/{wid}?q=archive"))
         for bad in (query + "&q=x", queue + "&rule=1", f"cases/{wid}?status=new", f"cases/{wid}?q=+",
-                    f"inbox/{wid}?rule=0", f"inbox/{wid}?q=archive", f"cases/{wid}?rule=1"):
+                    f"inbox/{wid}?rule=0", f"inbox/{wid}?q=archive", f"cases/{wid}?rule=0"):
             self.assertEqual(self.call(bad)[0], 400)
 
     def test_pending_blocks_exclude_unobserved_and_include_empty_blocks(self):
