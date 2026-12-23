@@ -8,6 +8,7 @@ The dashboard and API share the same local origin. Start in the repository root 
 | --- | --- | --- |
 | `VISION_DB`, or `--db` | `./data/vision.sqlite3` | Local index and synthetic review history. |
 | `--port` | `8765` | HTTP listens only on 127.0.0.1. |
+| `--public-rpc` | off | Allow imports through the keyless `https://ethereum-rpc.publicnode.com`. It sees your IP address and each imported address. `VISION_RPC_URL` takes priority. |
 | `VISION_RPC_URL` | unset | Operator-supplied mainnet HTTPS RPC URL; no provider call occurs until a crawl. |
 | `VISION_RPC_ALLOWED_HOSTS` | built-in public hostnames | Additional exact trusted hosts. No URL from the client, localhost, redirects, plain HTTP or userinfo. |
 
@@ -118,6 +119,8 @@ python3 publish_report.py --capture capture.json --output review-site
 python3 replay_compare.py --capture capture.json --verify review-site/packet.json
 ```
 
+To update the public site, a maintainer runs the **Publish the replay report** workflow on `main`. It rebuilds and verifies the bundled report, then copies it over the `gh-pages` branch. The `v1.2` archive on that branch stays in place. The workflow never runs by itself.
+
 Serve all exported files together. For independent verification, give the reviewer the original capture separately. The static directory contains the derived packet, dashboard, atlas and license. An invalid capture leaves the output unwritten, and an existing output directory is preserved. The dashboard and atlas use relative links under a project subpath. Export and verification both run offline. The published [v1.2 report](https://eaudoon.github.io/Vision/v1.2/) and [original download](https://eaudoon.github.io/Vision/vision-balancer-vault-review.json) remain available.
 
 ### v1.2 provider comparison
@@ -139,6 +142,7 @@ The command starts a fresh importer run for each provider and each of blocks 22,
 | GET | `/api/status` | Version, row counts, demo address, RPC configured flag (not a connectivity check). |
 | GET | `/api/search?q=...` | Up to 100 events, matching labels, detected identifier, coverage and truncation flag. |
 | GET | `/api/search-export?q=...` | Bounded search evidence, supporting crawl windows and checksum. `event_witnesses` maps each exported live event ID to a local `scan_id` in `crawl_windows`. A null witness means that the index lacks a saved link. Address searches can also include the 50 latest windows, including empty ones. |
+| GET | `/api/labels` | Every label, with a symbol and decimals where a sourced value exists. Display only. |
 | GET | `/api/scans` | Last 20 live crawl records. |
 | GET | `/api/transfer-review` | Offline Balancer Vault review for the three fixed Ethereum blocks. Returns the versioned packet used by the dashboard download. |
 | GET | `/api/replay-compare` or `/replay/packet.json` | v1.3 comparison with dated source observations, witness checks, field-level differences and an outer canonical SHA-256. |
@@ -167,7 +171,7 @@ To check a downloaded packet, run `python3 transfer_review.py --verify vision-ba
 
 ## Troubleshooting
 
-- **503 / no provider:** configure `VISION_RPC_URL` and restart. Synthetic examples remain available without it.
+- **503 / no provider:** restart with `--public-rpc`, or configure `VISION_RPC_URL`. Synthetic examples remain available without it.
 - **502 / provider unavailable:** verify your mainnet provider, allowed hostname, egress, quota and finalized/log/receipt method support. Try a smaller range. No partial success is committed. Do not paste the URL with credentials into a bug report.
 - **409 / crawl in progress:** wait for the current local request to finish. The dashboard allows one crawl at a time.
 - **0 events:** check the range and search the exact address. Zero means no supported match in that range, not inactivity everywhere.
