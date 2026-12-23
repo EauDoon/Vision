@@ -8,16 +8,20 @@ from io import StringIO
 from urllib.parse import urlencode
 
 from chain import HASH, normalize_address
-from store import DEMO_ADDRESS, digest
+from store import DEMO_ADDRESS, digest, transfer_ranges
 
 LIMIT = 2000
 BOUNDARY = ("Indexed transfer flows only. Net observed flow is not a balance, spend, profit or ownership claim. "
             "Amounts are raw integers; different assets are never added. Absence of a row is not proof of inactivity.")
 
 
+RANGES = ("since", "until", "min_raw", "max_raw")
+SCOPE = ("address", "dataset", "start", "end", "peer", "asset", "tx", "day", "direction", *RANGES)
+
+
 def parse_scope(params):
-    if set(params) - {"address", "dataset", "start", "end", "peer", "asset", "tx", "day", "direction"} or any(len(v) != 1 for v in params.values()):
-        raise ValueError("Use one value for each address, dataset, start, end, peer, asset, tx, day and direction.")
+    if set(params) - set(SCOPE) or any(len(v) != 1 for v in params.values()):
+        raise ValueError("Use each supported dossier filter once.")
     def get(k, default):
         return params.get(k, [default])[0]
     address = normalize_address(get("address", DEMO_ADDRESS).strip())
@@ -53,7 +57,8 @@ def parse_scope(params):
     direction = get("direction", "")
     if direction not in ("", "in", "out", "self"):
         raise ValueError("Choose incoming, outgoing or self transfers.")
-    return address, ds, *bounds, peer or None, asset or None, tx.lower() or None, day or None, direction or None
+    return (address, ds, *bounds, peer or None, asset or None, tx.lower() or None,
+            day or None, direction or None, *(get(key, "") or None for key in RANGES))
 
 
 def coverage(intervals, first, last):
@@ -72,13 +77,16 @@ def coverage(intervals, first, last):
     return gaps
 
 
-def build(store, address, dataset, start, end, peer=None, asset=None, tx=None, day=None, direction=None):
+def build(store, address, dataset, start, end, peer=None, asset=None, tx=None, day=None, direction=None,
+          since=None, until=None, min_raw=None, max_raw=None):
     with store.db() as db:
         db.execute("BEGIN")
-        return _snapshot(db, address, dataset, start, end, peer, asset, tx, day, direction)
+        return _snapshot(db, address, dataset, start, end, peer, asset, tx, day, direction,
+                         since, until, min_raw, max_raw)
 
 
-def _snapshot(db, address, dataset, start, end, peer=None, asset=None, tx=None, day=None, movement=None):
+def _snapshot(db, address, dataset, start, end, peer=None, asset=None, tx=None, day=None, movement=None,
+              since=None, until=None, min_raw=None, max_raw=None):
     lo,hi = 0 if start is None else start, 2**53-1 if end is None else end
     # Apply all filters before the limit, even on a busy address.
     if peer is None:
@@ -108,9 +116,10 @@ def _snapshot(db, address, dataset, start, end, peer=None, asset=None, tx=None, 
         # Stored timestamps are UTC, as in the daily activity table.
         day_clause = "AND substr(timestamp,1,10)=?"
         parties = (*parties, day)
-    rows = db.execute(f"""SELECT * FROM events WHERE dataset=? AND ({match}) {asset_clause} {tx_clause} {day_clause}
+    clause, values, ranges = transfer_ranges(asset, since, until, min_raw, max_raw)
+    rows = db.execute(f"""SELECT * FROM events WHERE dataset=? AND ({match}) {asset_clause} {tx_clause} {day_clause} {clause}
         AND block_number BETWEEN ? AND ? ORDER BY block_number,id LIMIT ?""",
-        (dataset, *parties, lo, hi, LIMIT+1)).fetchall()
+        (dataset, *parties, *values, lo, hi, LIMIT+1)).fetchall()
     windows = db.execute("""SELECT from_block,to_block FROM scans WHERE address=?
         AND from_block<=? AND to_block>=? ORDER BY from_block,to_block LIMIT ?""",
         (address,hi,lo,LIMIT+1)).fetchall() if dataset=="live" else []
@@ -145,6 +154,7 @@ def _snapshot(db, address, dataset, start, end, peer=None, asset=None, tx=None, 
         packet["tx"] = tx
     if day is not None:
         packet["day"] = day
+    packet.update(ranges)
     if movement:
         packet["direction"] = movement
     return {**packet,"sha256":digest(packet)}
@@ -215,7 +225,7 @@ def render(p):
                 ''.join('<th scope="col">'+e(k)+'</th>' for k in headers)+'</tr></thead><tbody>'+
                 ''.join('<tr>'+''.join(cell(x, first_link if i == 0 else None) for i,x in enumerate(row))+'</tr>' for row in rows)+
                 '</tbody></table></div></section>')
-    scope = {k:p[k] for k in ("address","dataset","start","end","peer","asset","tx","day","direction") if p.get(k) is not None}
+    scope = {k:p[k] for k in SCOPE if p.get(k) is not None}
     peer, asset = p.get("peer"), p.get("asset")
     url = urlencode(scope)
     def peer_link(value):
@@ -230,7 +240,12 @@ def render(p):
     for key, label in (("peer", "All counterparties"), ("asset", "All assets"), ("tx", "All transactions"), ("day", "All days"),
                        ("direction", "All directions")):
         if key in scope:
-            query = urlencode({k:v for k,v in scope.items() if k != key})
+            remove = {key, "min_raw", "max_raw"} if key == "asset" else {key}
+            query = urlencode({k:v for k,v in scope.items() if k not in remove})
+            links.append('<a href="/dossier?'+e(query)+'">'+label+'</a>')
+    for keys, label in [(("since", "until"), "All times"), (("min_raw", "max_raw"), "All amounts")]:
+        if any(k in scope for k in keys):
+            query = urlencode({k:v for k,v in scope.items() if k not in keys})
             links.append('<a href="/dossier?'+e(query)+'">'+label+'</a>')
     clear = '<p>'+' · '.join(links)+' · Scan coverage applies to the original address.</p>' if links else ""
     options = ''.join('<option value="' + value + '"' + (' selected' if p.get("direction", "") == value else '')
@@ -245,6 +260,10 @@ def render(p):
             '<label>Asset (optional)<input name="asset" placeholder="Contract or native:ETH" value="'+e(asset or "")+'"></label>'
             '<label>Transaction hash (optional)<input name="tx" value="'+e(p.get("tx", ""))+'"></label>'
             '<label>UTC day (optional)<input type="date" name="day" value="'+e(p.get("day", ""))+'"></label>'
+            '<label>From UTC (inclusive)<input name="since" placeholder="2025-03-12T09:30:00Z" value="'+e(p.get("since", ""))+'"></label>'
+            '<label>Until UTC (exclusive)<input name="until" placeholder="2025-03-15T09:30:00Z" value="'+e(p.get("until", ""))+'"></label>'
+            '<label>Minimum raw amount (requires asset)<input name="min_raw" inputmode="numeric" value="'+e(p.get("min_raw", ""))+'"></label>'
+            '<label>Maximum raw amount (requires asset)<input name="max_raw" inputmode="numeric" value="'+e(p.get("max_raw", ""))+'"></label>'
             '<label>Direction<select name="direction">'+options+'</select></label>'
             '<label>Evidence source<select name="dataset"><option value="synthetic"'+selected("synthetic")+'>Synthetic sample</option>'
             '<option value="live"'+selected("live")+'>Locally indexed chain</option></select></label>'
