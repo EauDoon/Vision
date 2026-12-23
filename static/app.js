@@ -101,7 +101,9 @@ function renderEvents(data, query) {
   $('next-page').hidden = !data.next_after;
   $('previous-page').hidden = state.trail.length === 0;
   const context = query === state.status?.demo_address && data.dataset !== 'live' ? 'Results for the fictional sample address. '
-    : query ? 'Results for “' + query + '”. ' : data.order === 'largest' ? 'Largest indexed transfers. ' : 'Latest indexed transfers. ';
+    : query ? 'Results for “' + query + '”. '
+    : data.order === 'oldest' ? 'Earliest indexed transfers. '
+    : data.order === 'largest' ? 'Largest indexed transfers. ' : 'Latest indexed transfers. ';
   const sources = new Map();
   for (const event of events) {
     const source = {live:'live', synthetic:'fictional', reference:'reference'}[event.dataset] || 'unclassified';

@@ -56,6 +56,30 @@ class Workbench(unittest.TestCase):
                     "?order=largest", "?asset=native&order=unknown"):
             self.assertEqual(self.req("/api/search"+bad)[0], 400)
 
+    def test_oldest_first_spans_ties_and_assets_and_exports_only_the_requested_page(self):
+        from store import sample_events
+        account = "0x" + "bc"*20
+        first, second = list(sample_events())[:2]
+        def cleanup():
+            with self.store.db() as db:
+                db.execute("DELETE FROM events WHERE dataset='live' AND to_address=? AND id LIKE 'early:%'", (account,))
+        self.addCleanup(cleanup)
+        with self.store.db() as db:
+            for i in range(102):
+                row = dict(first if i < 101 else second, id=f"early:{i:03d}", to_address=account)
+                Store.insert_event(db, "live", row)
+        path = "?q=" + account + "&dataset=live&order=oldest"
+        page = self.req("/api/search" + path)[1]
+        self.assertEqual(page["order"], "oldest")
+        self.assertEqual([e["id"] for e in page["events"]], [f"early:{i:03d}" for i in range(100)])
+        tail = path + "&after=" + quote(page["next_after"])
+        last = self.req("/api/search" + tail)[1]
+        self.assertEqual([e["id"] for e in last["events"]], ["early:100", "early:101"])
+        self.assertFalse(last["truncated"])
+        self.assertEqual(self.req("/api/search-export" + tail)[1]["snapshot"], last)
+        data = self.req("/api/search?dataset=synthetic&order=oldest&start=1100002&end=1100004")[1]
+        self.assertEqual([e["block_number"] for e in data["events"]], [1100002, 1100003, 1100004])
+
     def test_largest_amount_uses_decimal_digits_and_stable_ties(self):
         from store import sample_events
         account = "0x" + "fa"*20
