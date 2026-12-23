@@ -90,3 +90,7 @@ python3 report.py --check
 The unit tests are offline and use the standard library. The browser tests need Playwright. See [UI tests](docs/UI-TESTS.md).
 
 **Local research only.** The server listens on loopback and has no login. Do not put it behind a proxy, and do not load taxpayer, KYC or private case data.
+
+## License
+
+[MIT](LICENSE). The Balancer Vault archive in `fixtures/` keeps its [own MIT notice](fixtures/balancer-vault/LICENSE).

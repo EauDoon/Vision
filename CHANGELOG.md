@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Use, change and share Vision under the MIT license.
+
 Use one layout and navigation on every workbench screen, in light and dark themes, from 320 pixels up.
 
 See readable amounts, dates and party names in the explorer, dossier and watch pages. Raw integers stay in the records and exports. Decimals for nine well-known live contracts come from the sourced label directory, by exact address.
