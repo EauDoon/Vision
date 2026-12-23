@@ -137,7 +137,7 @@ def _validate(response):
         _checksum(value)
     answers = response["answers"]
     if type(answers) is not list or not 1 <= len(answers) <= MAX_QUESTIONS:
-        raise ValueError("A review response requires 1–12 numbered answers.")
+        raise ValueError("A review response requires 1 to 12 numbered answers.")
     for number, answer in enumerate(answers, 1):
         _answer(answer, bound=True)
         if answer["number"] != number:

@@ -73,7 +73,7 @@ def _bounded_read(path, limit, label):
             raise ValueError(f"{label} requires a regular file of at most {limit:,} bytes.")
         raw = stream.read(limit + 1)
     if not 1 <= len(raw) <= limit:
-        raise ValueError(f"{label} must be 1–{limit:,} bytes.")
+        raise ValueError(f"{label} must be 1 to {limit:,} bytes.")
     return raw
 
 
@@ -92,7 +92,7 @@ def _case(raw):
 
 def _text(value, field, limit):
     if type(value) is not str or not 1 <= len(value) <= limit or not value.strip():
-        raise ValueError(f"{field} requires 1–{limit:,} characters.")
+        raise ValueError(f"{field} requires 1 to {limit:,} characters.")
     if any(unicodedata.category(c) in ("Cc", "Cs") and c not in "\n\t" for c in value):
         raise ValueError(f"{field} includes a control character or surrogate.")
     return value
@@ -105,7 +105,7 @@ def _brief(brief, packet, *, received):
     purpose = _text(brief["purpose"], "Purpose", 1000)
     entries = brief["questions"]
     if type(entries) is not list or not 1 <= len(entries) <= MAX_QUESTIONS:
-        raise ValueError("Supply 1–12 alert-linked questions.")
+        raise ValueError("Supply 1 to 12 alert-linked questions.")
     alerts = {a["id"]: a for a in packet["case"]["alerts"]}
     questions = []
     seen = set()

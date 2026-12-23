@@ -60,7 +60,7 @@ class SenderComparison(unittest.TestCase):
     @classmethod
     def run_cli(cls, *args):
         return subprocess.run([sys.executable, str(ROOT/"incident_handoff.py"), *map(str,args)],
-                              cwd=cls.folder, text=True, capture_output=True, timeout=10)
+                              cwd=cls.folder, encoding="utf-8", capture_output=True, timeout=10)
 
     def test_pair_matches_source_oracle_and_single_return_checks_when_reversed(self):
         event = self.event
