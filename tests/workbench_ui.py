@@ -53,6 +53,15 @@ def exercise(page, expect, base):
     expect(page.locator("#address-value")).to_have_text(TREASURY)
     expect(page.locator("#event-rows tr")).to_have_count(3)
 
+    # Switching views on a linked search keeps the results.
+    page.goto(base + "/?q=" + DEMO_ADDRESS)
+    page.get_by_role("link", name="Label directory").click()
+    page.get_by_role("link", name="Chain explorer").click()
+    expect(page.locator("#query")).to_have_value(DEMO_ADDRESS)
+    expect(page.locator("#event-rows tr")).to_have_count(6)
+    page.locator("#event-rows .party").filter(has_text="Sample treasury").first.click()
+    expect(page.locator("#address-value")).to_have_text(TREASURY)
+
     # The dossier opens in scope, and every drilldown keeps that scope.
     page.locator("#open-dossier").click()
     expect(page.get_by_role("heading", level=1)).to_have_text("Address flow dossier")
@@ -79,6 +88,13 @@ def exercise(page, expect, base):
     expect(page.locator("#first-run")).to_be_hidden()
     page.locator("#min-raw").fill("2500000000000000000")
     expect(page.locator("#min-hint")).to_have_text("Minimum: 2.5 ETH (2500000000000000000 raw)")
+
+    # Without labels the page still lists its alerts, in raw units.
+    page.route("**/api/labels", lambda route: route.fulfill(status=500, json={"error": "Fixture directory paused."}))
+    page.reload()
+    expect(page.locator("#alerts > li")).to_have_count(4)
+    expect(page.locator("#alerts")).to_contain_text("12000000 raw")
+    page.unroute("**/api/labels")
 
     # A link from another page prefills a live watch and saves nothing.
     page.goto(base + "/watch/?source=rpc&address=" + TREASURY)
