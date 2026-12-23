@@ -411,6 +411,29 @@ class Dossier(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     compare_windows(db, A, "live", (0, 1), (2, 3), **{flag: True})
 
+    def test_shift_and_raw_filters_before_limit(self):
+        start, stop = "2025-03-12T09:30:00Z", "2025-03-15T09:30:00Z"
+        with patch("dossier.LIMIT", 3):
+            window = self.packet(since=start, until=stop)
+        self.assertEqual([e["block_number"] for e in window["events"]], [1100002, 1100003, 1100004])
+        self.assertEqual(window["until"], stop)
+        self.assertEqual(self.packet(since=start, day="2025-03-11")["events"], [])
+        exact = "750000000000000000"
+        packet = self.packet(asset="native:ETH", since=start, min_raw=exact, max_raw=exact)
+        self.assertEqual([e["block_number"] for e in packet["events"]], [1100002])
+        self.assertEqual(packet["assets"][0]["raw_net"], "-" + exact)
+        self.assertEqual(self.packet(asset="native:ETH", min_raw=str(int(exact)+1))["events"][0]["block_number"], 1100001)
+        page = render(packet)
+        self.assertIn("min_raw=" + exact, page)
+        self.assertIn("All times", page)
+        self.assertIn("All amounts", page)
+        self.assertEqual(packet.pop("sha256"), digest(packet))
+        for options in [dict(since=start, until=start), dict(until="2025-02-30T00:00:00Z"),
+                        dict(min_raw="1"), dict(asset=TOKEN, min_raw="10", max_raw="9"),
+                        dict(asset=TOKEN, max_raw=str(2**256))]:
+            with self.assertRaises(ValueError):
+                self.packet(**options)
+
     def test_coverage(self):
         self.assertEqual(coverage([(1,6),(4,8),(11,12)],3,13),[[9,10],[13,13]])
         self.assertEqual(coverage([],0,0),[[0,0]])

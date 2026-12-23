@@ -120,6 +120,39 @@ def sample_events():
                    contract=None if is_eth else TOKEN,log_index=None if is_eth else 0,status="success")
 
 
+def transfer_ranges(asset, since, until, min_raw, max_raw):
+    """Shared exact transfer constraints for the explorer and address dossier."""
+    where, args, bounds = "", [], {}
+    for key, stamp, operator in (("since", since, ">="), ("until", until, "<")):
+        if stamp is None:
+            continue
+        if not isinstance(stamp, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", stamp):
+            raise ValueError("Use a UTC timestamp such as 2025-03-12T09:30:00Z.")
+        try:
+            datetime.fromisoformat(stamp[:-1])
+        except ValueError:
+            raise ValueError("Choose a valid UTC date and time.") from None
+        bounds[key] = stamp
+        where += " AND timestamp " + operator + " ?"
+        args.append(stamp)
+    if since and until and since >= until:
+        raise ValueError("The UTC start must be earlier than the exclusive end.")
+    for field, raw, op in (("min_raw", min_raw, ">="), ("max_raw", max_raw, "<=")):
+        if raw is None:
+            continue
+        if (asset is None or not isinstance(raw, str) or not re.fullmatch(r"0|[1-9][0-9]{0,77}", raw)
+                or int(raw) >= 2**256):
+            raise ValueError("Choose an asset and use unsigned decimal raw amounts without leading zeros.")
+        # Canonical unsigned decimal strings sort by length and then digits.
+        # SQLite numeric casts and JavaScript numbers would round large values.
+        where += " AND (length(raw_amount),raw_amount) " + op + " (?,?)"
+        args.extend([len(raw), raw])
+        bounds[field] = raw
+    if min_raw is not None and max_raw is not None and int(min_raw) > int(max_raw):
+        raise ValueError("The minimum amount cannot exceed the maximum.")
+    return where, args, bounds
+
+
 class Store:
     def __init__(self, path):
         self.path = Path(path)
@@ -226,20 +259,6 @@ class Store:
             args.append(int(value))
         if bounds.get("start", 0) > bounds.get("end", 2**53-1):
             raise ValueError("The first block cannot follow the last.")
-        for key, stamp, operator in (("since", since, ">="), ("until", until, "<")):
-            if stamp is None:
-                continue
-            if not isinstance(stamp, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", stamp):
-                raise ValueError("Use a UTC timestamp such as 2025-03-12T09:30:00Z.")
-            try:
-                datetime.fromisoformat(stamp[:-1])
-            except ValueError:
-                raise ValueError("Choose a valid UTC date and time.") from None
-            bounds[key] = stamp
-            where += " AND timestamp " + operator + " ?"
-            args.append(stamp)
-        if since and until and since >= until:
-            raise ValueError("The UTC start must be earlier than the exclusive end.")
         if order is not None:
             if order != "largest" or asset is None:
                 raise ValueError("Largest-first ordering requires a single asset.")
@@ -272,19 +291,10 @@ class Store:
             else:
                 raise ValueError("Choose native or an exact token contract address.")
             bounds["asset"] = asset
-        for field, raw, op in (("min_raw", min_raw, ">="), ("max_raw", max_raw, "<=")):
-            if raw is None:
-                continue
-            if (asset is None or not isinstance(raw, str) or not re.fullmatch(r"0|[1-9][0-9]{0,77}", raw)
-                    or int(raw) >= 2**256):
-                raise ValueError("Choose an asset and use unsigned decimal raw amounts without leading zeros.")
-            # Canonical unsigned decimal strings sort by length and then digits.
-            # SQLite numeric casts and JavaScript numbers would round large values.
-            where += " AND (length(raw_amount),raw_amount) " + op + " (?,?)"
-            args.extend([len(raw), raw])
-            bounds[field] = raw
-        if min_raw is not None and max_raw is not None and int(min_raw) > int(max_raw):
-            raise ValueError("The minimum amount cannot exceed the maximum.")
+        clause, values, ranges = transfer_ranges(asset, since, until, min_raw, max_raw)
+        bounds.update(ranges)
+        where += clause
+        args.extend(values)
         if after is not None:
             source, _, event_id = after.partition(":")
             anchor = db.execute("SELECT timestamp,raw_amount FROM events" + where + " AND dataset=? AND id=?",
