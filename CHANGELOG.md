@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Page through indexed transfers oldest first and export a UTC timeline of running raw net flows for each asset in an address dossier.
+
 Group matching alerts by transfer and look up investigations by an attached alert’s rule.
 
 Filter address dossiers and all their downloads by a UTC interval or an exact single-asset amount range.

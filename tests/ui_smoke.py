@@ -137,6 +137,14 @@ def exercise_index_states(page, expect, base):
     expect(page.locator("#event-rows tr")).to_have_count(3)
     page.locator("#ledger-reset").click()
     expect(page.locator("#event-rows tr")).to_have_count(6)
+    page.locator("#ledger-order").select_option("oldest")
+    page.get_by_role("button", name="Apply filters", exact=True).click()
+    expect(page.locator("#event-rows tr")).to_have_count(6)
+    with page.expect_download() as chronological:
+        export.click()
+    ordered = json.loads(Path(chronological.value.path()).read_text())["snapshot"]
+    assert ordered["order"] == "oldest"
+    assert [row["block_number"] for row in ordered["events"]] == list(range(1100001, 1100007))
     page.locator("#ledger-asset").fill("native")
     page.locator("#ledger-order").select_option("largest")
     page.get_by_role("button", name="Apply filters", exact=True).click()
