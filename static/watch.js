@@ -784,7 +784,7 @@ sourceForm();
 hintMinimum();
 perform(async () => {
   // Names and units are a display aid. The workspace also works without them.
-  await fetch("/api/labels").then(response => response.json())
+  await fetch("/api/labels").then(response => response.ok ? response.json() : {labels: []})
     .then(data => VisionFormat.setDirectory(data.labels)).catch(() => {});
   await load();
   return fillFromLink();

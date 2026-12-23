@@ -154,8 +154,10 @@ class DossierPage(unittest.TestCase):
         root = Path(__file__).resolve().parents[1] / "static"
         expected = [(href, view) for _, items in NAV for href, _, view in items]
         self.assertEqual(links(shell("Any", "")), expected)
-        for name in ("index.html", "watch.html"):
-            self.assertEqual(links((root / name).read_text(encoding="utf-8")), expected, name)
+        self.assertEqual(links((root / "watch.html").read_text(encoding="utf-8")), expected)
+        # The explorer switches its own views by hash, which keeps the search and any draft.
+        local = [(href.removeprefix("/") if view else href, view) for href, view in expected]
+        self.assertEqual(links((root / "index.html").read_text(encoding="utf-8")), local)
 
 
 if __name__ == "__main__":
