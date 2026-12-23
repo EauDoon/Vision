@@ -169,6 +169,24 @@ def event_csv(packet):
     return out.getvalue()
 
 
+def timeline_csv(packet):
+    """Accumulate scoped raw flows from zero for each asset, never mixing units."""
+    out = StringIO(newline="")
+    writer = csv.writer(out)
+    writer.writerow(("dataset", "address", "timestamp_utc", "block_number", "tx_hash", "log_index", "id",
+                     "direction", "peer", "asset_id", "raw_amount", "signed_raw_flow", "running_raw_net"))
+    running = Counter()
+    signs = {"in": 1, "out": -1, "self": 0}
+    for row in sorted(packet["events"], key=lambda r: (r["timestamp"], r["block_number"], r["id"])):
+        asset = row["asset_id"]
+        flow = signs[row["direction"]] * int(row["raw_amount"])
+        running[asset] += flow
+        writer.writerow((packet["dataset"], packet["address"], row["timestamp"], row["block_number"],
+                         row["tx_hash"], row["log_index"], row["id"], row["direction"], row["peer"],
+                         asset, row["raw_amount"], flow, running[asset]))
+    return out.getvalue()
+
+
 def peer_csv(packet):
     """Summarize each distinct counterparty and asset without mixing units."""
     totals = defaultdict(Counter)
@@ -272,6 +290,7 @@ def render(p):
             '<button>Build dossier</button></form>'+clear+'<h2>'+e(p["dataset"].upper())+' · '+str(len(p["events"]))+
             ' transfers / '+str(len(p["transactions"]))+' transactions</h2><p><a href="/dossier.json?'+e(url)+
             '">Download evidence JSON</a> · <a href="/dossier.csv?'+e(url)+'">Download transfer CSV</a> · '
+            '<a href="/dossier-timeline.csv?'+e(url)+'">Download UTC timeline with running net flows by asset (CSV)</a> · '
             '<a href="/dossier-transactions.csv?'+e(url)+'">Download transaction totals by asset (CSV)</a> · '
             '<a href="/dossier-days.csv?'+e(url)+'">Download daily flows by asset (CSV)</a> · '
             '<a href="/dossier-peers.csv?'+e(url)+'">Download peer totals by asset (CSV, excludes self-transfers)</a></p>')

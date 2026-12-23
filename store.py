@@ -260,7 +260,9 @@ class Store:
         if bounds.get("start", 0) > bounds.get("end", 2**53-1):
             raise ValueError("The first block cannot follow the last.")
         if order is not None:
-            if order != "largest" or asset is None:
+            if order not in ("oldest", "largest"):
+                raise ValueError("Choose oldest or largest, or omit the order for newest first.")
+            if order == "largest" and asset is None:
                 raise ValueError("Largest-first ordering requires a single asset.")
             bounds["order"] = order
         if direction is not None:
@@ -302,7 +304,8 @@ class Store:
             if not event_id or anchor is None:
                 raise ValueError("Choose a page boundary from this search.")
             # Continue in the chosen order, using the same timestamp and ID tie-breaks.
-            tail = "(timestamp < ? OR (timestamp = ? AND (dataset, id) > (?, ?)))"
+            later = ">" if order == "oldest" else "<"
+            tail = f"(timestamp {later} ? OR (timestamp = ? AND (dataset, id) > (?, ?)))"
             if order == "largest":
                 amount = anchor["raw_amount"]
                 key = "(length(raw_amount),raw_amount)"
@@ -310,7 +313,7 @@ class Store:
                 args.extend([len(amount), amount, len(amount), amount])
             where += " AND " + tail
             args.extend([anchor["timestamp"], anchor["timestamp"], source, event_id])
-        sort = "timestamp DESC, dataset, id"
+        sort = "timestamp ASC, dataset, id" if order == "oldest" else "timestamp DESC, dataset, id"
         if order == "largest":
             sort = "length(raw_amount) DESC, raw_amount DESC, " + sort
         rows = [dict(r) for r in db.execute(
