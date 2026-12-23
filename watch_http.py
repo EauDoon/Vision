@@ -72,7 +72,7 @@ def handle(handler, path, query, write):
             return handler.json(200, reads[action](number))
         if action == "export":
             return handler.json(200, cases.export(number), f"vision-investigation-{number}.json")
-        params = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=5)
+        params = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=6)
         if any(len(values) != 1 for values in params.values()):
             raise ValueError("Specify each filter once.")
         if action == "explain":
@@ -80,19 +80,21 @@ def handle(handler, path, query, write):
                 raise ValueError("Choose one saved event.")
             return handler.json(200, cases.explain_event(number, params["event"][0]))
         if action in {"inbox", "cases"}:
-            allowed = {"before", "status", "event"} | ({"rule", "linked"} if action == "inbox" else {"q", "context"})
+            allowed = {"before", "status", "event", "rule"} | ({"group", "linked"} if action == "inbox" else {"q", "context"})
             if set(params) - allowed:
                 raise ValueError("Unexpected list filter.")
             before = identifier(params["before"][0]) if "before" in params else None
             status = params.get("status", [None])[0]
+            rule = identifier(params["rule"][0]) if "rule" in params else None
             if action == "inbox":
-                rule = identifier(params["rule"][0]) if "rule" in params else None
-                rows = cases.inbox(number, status, before_id=before, rule_id=rule,
+                if "group" in params and params["group"] != ["event"]:
+                    raise ValueError("Group alerts by event.")
+                rows = cases.inbox(number, status, before_id=before, rule_id=rule, grouped="group" in params,
                                    linked=params.get("linked", [None])[0], event=params.get("event", [None])[0])
             else:
                 if "context" in params and params["context"] != ["yes"]:
                     raise ValueError("Choose context=yes to see matching notes.")
-                rows = cases.cases(number, before_id=before, status=status, q=params.get("q", [None])[0],
+                rows = cases.cases(number, before_id=before, status=status, rule_id=rule, q=params.get("q", [None])[0],
                                    event=params.get("event", [None])[0], context="context" in params)
             return handler.json(200, rows)
         if action == "replay":

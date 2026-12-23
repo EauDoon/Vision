@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Group matching alerts by transfer and look up investigations by an attached alert’s rule.
+
 Filter address dossiers and all their downloads by a UTC interval or an exact single-asset amount range.
 
 Recover unselected reviewer checks and compare two sender decisions, including changes to follow-up numbering.
