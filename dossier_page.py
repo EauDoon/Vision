@@ -60,6 +60,10 @@ def scale(raw, decimals):
     return f"({text})" if raw < 0 else text
 
 
+def clip(text, limit=24):
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
 def when(stamp):
     return datetime.fromisoformat(stamp.replace("Z", "+00:00")).strftime("%d %b %Y, %H:%M:%S UTC")
 
@@ -192,7 +196,7 @@ def flow_figure(asset, totals, names):
             line = _path(186, y_peer, 306, y_hub) if left else _path(334, y_hub, 454, y_peer)
             x, anchor = (176, "end") if left else (464, "start")
             out.append(f'<path class="ribbon {side}" d="{line}" stroke-width="{width:.1f}"/>'
-                       f'<text x="{x}" y="{y_peer - 3:.1f}" text-anchor="{anchor}">{e(name)}</text>'
+                       f'<text x="{x}" y="{y_peer - 3:.1f}" text-anchor="{anchor}">{e(clip(name))}</text>'
                        f'<text class="sub" x="{x}" y="{y_peer + 13:.1f}" text-anchor="{anchor}">{e(brief(value, asset, names))}</text>')
     label = "; ".join(("From " if side == "in" else "To ") + name + " " + names.amount(value, asset)
                       for side, rows in sides.items() for name, value in rows)
@@ -203,9 +207,14 @@ def flow_figure(asset, totals, names):
 
 
 def brief(raw, asset, names):
-    """At most four decimal places for a chart label. The tables keep the exact value."""
+    """A label that fits its chart. The tables keep the exact value."""
     text = names.amount(raw, asset)
     number, _, unit = text.partition(" ")
+    decimals = names.units.get(asset, ("", 0, False))[1]
+    if len(str(abs(raw))) - decimals > 12:
+        digits = str(abs(raw))
+        value = f"{digits[0]}.{digits[1:4]}e{len(digits) - 1 - decimals}"
+        return "≈ " + (f"({value})" if raw < 0 else value) + " " + clip(unit)
     head, dot, tail = number.partition(".")
     if len(tail.rstrip(")")) <= 4:
         return text
@@ -354,8 +363,8 @@ def render(p, directory=None):
         + money(row["in"], asset, "in") + money(row["out"], asset, "out") + money(row["in"] - row["out"], asset)
         for peer, asset, row in peer_rows), "Addresses, not identities. A label does not name an owner."))
     if p.get("tx"):
-        body.append(table("Selected transfers", ("Time", "Block", "Direction", "Counterparty", "Asset", "Amount"), (
-            f'<td>{e(when(r["timestamp"]))}</td><td>{r["block_number"]}</td><td>{r["direction"].capitalize()}</td>'
+        body.append(table("Selected transfers", ("Time", "Block", "Event", "Direction", "Counterparty", "Asset", "Amount"), (
+            f'<td>{e(when(r["timestamp"]))}</td><td>{r["block_number"]}</td><td class="event"><code>{e(r["id"])}</code></td><td>{r["direction"].capitalize()}</td>'
             f'<td>{"This address" if r["direction"] == "self" else party(r["peer"])}</td><td>{coin(r["asset_id"])}</td>'
             + money(int(r["raw_amount"]), r["asset_id"], r["direction"]) for r in p["events"])))
 

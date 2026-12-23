@@ -77,6 +77,25 @@ class DossierPage(unittest.TestCase):
         self.assertEqual(brief(-1234567890000000000, "native:ETH", names), "≈ (1.2345) ETH")
         self.assertEqual(brief(1500000000000000000, "native:ETH", names), "1.5 ETH")
 
+    def test_chart_labels_fit_beside_the_chart(self):
+        unknown = "0x" + "ee" * 20
+        for asset, raw in ((unknown, 1234567890123456789012345), (unknown, -(2**256 - 1)), ("native:ETH", 2**256 - 1),
+                           ("native:ETH", 123456789012 * 10**18 + 1)):
+            text = brief(raw, asset, Names((), "live"))
+            with self.subTest(text=text):
+                self.assertLessEqual(len(text), 28)
+                self.assertTrue(text.startswith("≈ "))
+        self.assertEqual(brief(1234567890123456789012345, unknown, Names((), "live")), "≈ 1.234e24 raw units")
+        self.assertEqual(brief(2_500_000, unknown, Names((), "live")), "2,500,000 raw units")
+
+    def test_identical_legs_of_one_transaction_stay_distinct(self):
+        tx = "0x" + "77" * 32
+        events = [{**self.event(5, contract=USDC, asset=USDC, decimals=None), "id": f"eth:log:{n}", "log_index": n, "tx_hash": tx}
+                  for n in (1, 2)]
+        page = render({**self.live(events), "tx": tx}, self.store.directory())
+        self.assertIn("eth:log:1", page)
+        self.assertIn("eth:log:2", page)
+
     def test_reference_decimals_apply_to_the_exact_live_contract_only(self):
         directory = self.store.directory()
         lookalike = "0x" + "a0" * 20

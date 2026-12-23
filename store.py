@@ -194,6 +194,11 @@ def _match(q, labels):
         terms.append("lower(asset)=? OR lower(kind)=?")
         args += [q, q]
     for label in labels:
+        # "eth" names the native asset, and it also sits inside Tether, WETH and stETH.
+        if label["address"] in TOKENS and not (
+                q in label["address"] or q in label["category"].lower()
+                or q != "eth" and re.search(r"\b" + re.escape(q), label["name"].lower())):
+            continue
         # Synthetic label matches never confer meaning on real-chain addresses.
         dataset = "synthetic" if label["dataset"] == "synthetic" else "live"
         for column in ("from_address", "to_address", "contract"):

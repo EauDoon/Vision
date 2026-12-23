@@ -193,7 +193,7 @@ Imports are off by default. The quickest way to turn them on is the keyless publ
 python3 app.py --public-rpc
 ```
 
-This uses `https://ethereum-rpc.publicnode.com`. That provider sees your IP address and each address that you import. [Provider details](https://ethereum.publicnode.com/).
+This uses `https://ethereum-rpc.publicnode.com`. That provider sees your IP address and every address that you import or watch. Live watches with a saved schedule start to use it as soon as the server starts, so pause them first if that matters. [Provider details](https://ethereum.publicnode.com/).
 
 To use another provider, set `VISION_RPC_URL` in the server environment to a trusted Ethereum mainnet HTTPS endpoint with finalized blocks, transactions, receipts and logs, then restart. It takes priority over `--public-rpc`. Check its quotas and keep credentials out of source and logs. For other trusted hosts, set `VISION_RPC_ALLOWED_HOSTS` to their exact comma-separated hostnames.
 
