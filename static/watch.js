@@ -131,6 +131,7 @@ function drawWatch(changed) {
   if (changed) {
     $("inbox-filter").value = $("inbox-rule").value = $("inbox-linked").value = "";
     $("case-filters").reset();
+    $("group-events").checked = false;
     $("group-case").reset();
     casePhrase = caseEvent = "";
     setAlertEvent("");
@@ -234,11 +235,13 @@ async function drawRules() {
   $("draft-result").replaceChildren();
   const report = await api("rule-coverage/" + watchId);
   const rows = report.rules;
-  const filter = $("inbox-rule");
-  const selected = filter.value;
-  filter.replaceChildren(new Option("All rules", ""), ...rows.map(rule =>
-    new Option(rule.name + (rule.enabled ? "" : " (paused)"), String(rule.id))));
-  filter.value = selected;
+  for (const [id, label] of [["inbox-rule", "All rules"], ["case-rule", "Any rule"]]) {
+    const filter = $(id);
+    const selected = filter.value;
+    filter.replaceChildren(new Option(label, ""), ...rows.map(rule =>
+      new Option(rule.name + (rule.enabled ? "" : " (paused)"), String(rule.id))));
+    filter.value = selected;
+  }
   const list = $("rules");
   list.replaceChildren();
   if (!rows.length) list.append(el("li", "No rules saved for this watch.", "empty"));
@@ -335,6 +338,9 @@ async function drawAlerts(append = false) {
   if ($("inbox-filter").value) query.set("status", $("inbox-filter").value);
   if ($("inbox-linked").value) query.set("linked", $("inbox-linked").value);
   if ($("inbox-rule").value) query.set("rule", $("inbox-rule").value);
+  const grouped = $("group-events").checked;
+  if (grouped) query.set("group", "event");
+  $("more-alerts").textContent = grouped ? "Load older events" : "Load older alerts";
   if (alertEvent) query.set("event", alertEvent);
   if (!append) lastAlert = null;
   if (lastAlert) query.set("before", lastAlert);
@@ -343,6 +349,19 @@ async function drawAlerts(append = false) {
   if (!rows.length && !append) list.append(el("li", "No alerts match this view.", "empty"));
   for (const row of rows) {
     const item = el("li");
+    if (grouped) {
+      item.append(el("strong", "Block " + row.block_number + " · " + row.alerts + (row.alerts === 1 ? " matching alert" : " matching alerts")),
+        el("p", row.event_id, "mono"),
+        el("p", "New alerts: " + row.new_alerts + " · Linked cases: " + row.cases),
+        button("Review matching alerts", async () => {
+          $("group-events").checked = false;
+          setAlertEvent(row.event_id);
+          await drawAlerts();
+          return "Showing matching alerts for " + row.event_id + ".";
+        }));
+      list.append(item);
+      continue;
+    }
     const selection = el("label", undefined, "select-alert");
     const box = el("input");
     box.type = "checkbox";
@@ -412,6 +431,7 @@ async function drawAlerts(append = false) {
 
 async function drawCases(append = false) {
   const query = new URLSearchParams();
+  if ($("case-rule").value) query.set("rule", $("case-rule").value);
   if (caseEvent) query.set("event", caseEvent);
   if (casePhrase) {
     query.set("q", casePhrase);
@@ -663,6 +683,7 @@ listen("clear-alert-event","click",async () => {
 });
 listen("inbox-filter","change",() => drawAlerts());
 listen("inbox-linked","change",() => drawAlerts());
+listen("group-events","change",() => drawAlerts());
 listen("inbox-rule","change",() => drawAlerts());
 async function searchCases() {
   casePhrase = $("case-search").value.trim();
@@ -671,6 +692,7 @@ async function searchCases() {
 }
 listen("case-filters","submit",searchCases);
 listen("case-status","change",searchCases);
+listen("case-rule","change",searchCases);
 listen("clear-search","click",async () => {
   $("case-filters").reset();
   await searchCases();
