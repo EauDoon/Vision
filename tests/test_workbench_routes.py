@@ -113,6 +113,12 @@ class WorkbenchRoutes(unittest.TestCase):
         self.assertEqual(found("tether"), {"live:1"})
         self.assertEqual(found("ether"), {"live:2"})
         self.assertEqual(found("weth"), {"live:2"})
+        # Any other part of a name finds the label and its transfers together.
+        for q in ("teth", "wrapped", "sdt"):
+            result = self.store.search(q, dataset="live")
+            with self.subTest(q=q):
+                self.assertTrue(result["labels"] and result["events"])
+        self.assertEqual(self.store.search("eth", dataset="live")["labels"], [])
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is optional; CI runs this check.")
     def test_browser_amounts_match_the_server_rendering(self):

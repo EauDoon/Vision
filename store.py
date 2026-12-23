@@ -194,11 +194,6 @@ def _match(q, labels):
         terms.append("lower(asset)=? OR lower(kind)=?")
         args += [q, q]
     for label in labels:
-        # "eth" names the native asset, and it also sits inside Tether, WETH and stETH.
-        if label["address"] in TOKENS and not (
-                q in label["address"] or q in label["category"].lower()
-                or q != "eth" and re.search(r"\b" + re.escape(q), label["name"].lower())):
-            continue
         # Synthetic label matches never confer meaning on real-chain addresses.
         dataset = "synthetic" if label["dataset"] == "synthetic" else "live"
         for column in ("from_address", "to_address", "contract"):
@@ -302,6 +297,10 @@ class Store:
             labq += " AND dataset=?"
             label_args.append("synthetic" if dataset == "synthetic" else "reference")
         labels = [dict(r) for r in db.execute("SELECT *"+labq+" ORDER BY dataset,name LIMIT 50", label_args)]
+        if q in ("eth", "ether"):
+            # The native asset's name also sits inside Tether, WETH and stETH. Keep whole words only.
+            labels = [row for row in labels if row["address"] not in TOKENS
+                      or q in re.findall(r"\w+", row["name"].lower())]
         where, args = " WHERE 1", []
         if q:
             clause, args = _match(q, labels)

@@ -48,7 +48,7 @@ class IncidentHandoffCommand(unittest.TestCase):
 
     def cli(self, *args):
         return subprocess.run([sys.executable, str(ROOT / "incident_handoff.py"), *map(str, args)],
-                              cwd=self.directory, capture_output=True, text=True, timeout=10)
+                              cwd=self.directory, capture_output=True, encoding="utf-8", timeout=10)
 
     def prepare(self, alert=None, output=None):
         return self.cli("prepare",self.source,"--title","Second review","--by","Desk A","--purpose","Check receipt scope",
@@ -78,7 +78,7 @@ class IncidentHandoffCommand(unittest.TestCase):
                                   "--expect-sha256", model["source"]["handoff_sha256"].upper()).returncode, 0)
         self.assertEqual(recovered.read_bytes(), self.raw)
         verify = subprocess.run([sys.executable,str(ROOT/"watch_cases.py"),"--verify",str(recovered)],
-                                cwd=receiver, capture_output=True, text=True)
+                                cwd=receiver, capture_output=True, encoding="utf-8")
         self.assertEqual(verify.returncode, 0, verify.stderr)
         self.assertIn(self.packet_digest, verify.stdout)
         self.assertEqual(self.cli("inspect", transferred, "--format", "json").stdout, review.stdout)

@@ -47,7 +47,7 @@ class SenderDecisionCLI(unittest.TestCase):
 
     def cli(self, *args):
         return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=self.folder, capture_output=True,
-                              text=True, timeout=15)
+                              encoding="utf-8", timeout=15)
 
     def ok(self, *args):
         result = self.cli(*args)

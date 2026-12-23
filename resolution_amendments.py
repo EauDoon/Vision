@@ -44,7 +44,7 @@ def _inputs(action):
 
 def _changes(actions, *, require_sorted):
     if type(actions) is not list or not 1 <= len(actions) <= MAX_QUESTIONS:
-        raise ValueError("Supply 1–12 changed actions per revision.")
+        raise ValueError("Supply 1 to 12 changed actions per revision.")
     numbered = {}
     for action in actions:
         _action(action, bound=False)
@@ -66,7 +66,7 @@ def _validate(history):
     head = snapshot = _checksum(history["base_resolution_sha256"])
     revisions = history["revisions"]
     if type(revisions) is not list or not 1 <= len(revisions) <= MAX_REVISIONS:
-        raise ValueError("An amendment history contains 1–32 revisions.")
+        raise ValueError("An amendment history contains 1 to 32 revisions.")
     for number, step in enumerate(revisions, 1):
         _fields(step, {"number","base_archive_sha256","parent_sha256","before_resolution_sha256",
                        "after_resolution_sha256","author","because","actions","sha256"}, "revision")

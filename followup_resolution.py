@@ -110,7 +110,7 @@ def _validate(record):
     _text(record["author"], "Author", 120)
     actions = record["actions"]
     if type(actions) is not list or not 1 <= len(actions) <= MAX_QUESTIONS:
-        raise ValueError("A resolution must cover 1–12 follow-up returns.")
+        raise ValueError("A resolution must cover 1 to 12 follow-up returns.")
     last_number = 0
     for ordinal, entry in enumerate(actions, 1):
         _action(entry, bound=True)
