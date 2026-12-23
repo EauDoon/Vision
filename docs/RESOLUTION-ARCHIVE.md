@@ -57,7 +57,7 @@ Run the separate-process acceptance tests with `python3 -m unittest discover -s 
 
 ## Compatibility receipt
 
-A sender packed six genuine fixture files totaling 18,552 bytes. A recipient began with only the resulting 20,063-byte ZIP. Python’s standard ZIP reader confirmed seven stored members, and independent SHA-256 calculations matched every input file to its manifest entry. After restoration, the [pristine v2.7 checkout](https://github.com/EauDoon/Vision/commit/76fbb963a728d015958bb3d89f4e20841eb0c82a) ran `check-resolution` from the restored input directory. Its complete JSON report matched the report from those six files before packing.
+A sender packed six genuine fixture files totaling 18,552 bytes. A recipient began with only the resulting 20,063-byte ZIP. Python’s standard ZIP reader confirmed seven stored members, and independent SHA-256 calculations matched every input file to its manifest entry. After restoration, the [pristine v2.7 checkout](https://github.com/EauDoon/Vision/commit/5641404528c1c8ee7cce1f5c1a4110a2c1a7b776) ran `check-resolution` from the restored input directory. Its complete JSON report matched the report from those six files before packing.
 
 | Checked value | SHA-256 |
 | --- | --- |
