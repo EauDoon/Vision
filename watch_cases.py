@@ -1237,6 +1237,44 @@ def _rule_overlap(alerts):
                 event_count=len(owners), alert_count=len(alerts), rules=rules, pairs=pairs)
 
 
+def _transactions(alerts):
+    """Reconcile the linked part of each transaction, not the entire receipt."""
+    groups = {}
+    for alert in alerts:
+        evidence = alert["evidence"]
+        key = (alert["block_number"], evidence["block_hash"], evidence["tx_hash"])
+        groups.setdefault(key, []).append(alert)
+    transactions = []
+    for (height, block_hash, tx_hash), rows in sorted(groups.items()):
+        flows = _flows({"alerts": rows})
+        transactions.append(dict(block_number=height, block_hash=block_hash, tx_hash=tx_hash,
+                                 case_ids=sorted({r["case_id"] for r in rows}),
+                                 event_count=flows["event_count"], alert_count=len(rows),
+                                 events=flows["events"], assets=flows["assets"]))
+    return dict(scope="Linked evidence only. A transaction may contain other transfers.",
+                transactions=transactions, transaction_count=len(transactions),
+                event_count=sum(r["event_count"] for r in transactions), alert_count=len(alerts))
+
+
+def _case_impact(cases):
+    """Describe the linked evidence lost when each case is omitted in turn."""
+    owners = {}
+    for case in cases:
+        for alert in case["alerts"]:
+            owners.setdefault(alert["event_id"], set()).add(case["id"])
+    impacts = []
+    for case in cases:
+        ident = case["id"]
+        events = {a["event_id"] for a in case["alerts"]}
+        exclusive = {e for e in events if owners[e] == {ident}}
+        shared = [dict(event_id=e, retained_by=sorted(owners[e] - {ident})) for e in sorted(events - exclusive)]
+        lost = _flows({"alerts": [a for a in case["alerts"] if a["event_id"] in exclusive]})
+        impacts.append(dict(case_id=ident, lost_events=lost["events"], lost_assets=lost["assets"],
+                            retained_shared_events=shared, remaining_event_count=len(owners) - len(exclusive)))
+    return dict(scope="Omit one case at a time. Lost totals describe only events absent from all remaining cases.",
+                event_count=len(owners), impacts=impacts)
+
+
 def _case_report(packets, mode, as_of=None, since=None):
     """Combine verified exports only when the watch and observation scope agree."""
     ordered = sorted(packets, key=lambda p: p["case"]["id"])
@@ -1265,6 +1303,10 @@ def _case_report(packets, mode, as_of=None, since=None):
         report = _workload(alerts, mode, as_of, since)
     elif mode == "rule-overlap":
         report = _rule_overlap(alerts)
+    elif mode == "transactions":
+        report = _transactions(alerts)
+    elif mode == "case-impact":
+        report = _case_impact(cases)
     else:
         report = {"triage": _triage_queue, "counterparties": _counterparties, "rework": _rework}[mode](alerts)
     sources = [{"case_id": p["case"]["id"], "packet_sha256": p["sha256"],
@@ -1279,8 +1321,9 @@ def main(argv=None):
     parser.add_argument("--with-case", action="append", default=[], metavar="FILE",
                         help="Include another case from the same watch and coverage (up to three).")
     parser.add_argument("--report", choices=("flows", "timeline", "response", "triage", "counterparties", "rework",
-                                            "fixture-context", "fixture-funding", "backlog", "rule-overlap", "shift", "waits"),
-                        help="Review flows, peers, triage, rule overlap or fictional coverage and funding.")
+                                            "fixture-context", "fixture-funding", "backlog", "rule-overlap", "shift", "waits",
+                                            "transactions", "case-impact"),
+                        help="Review flows, peers, transactions, case impact, triage, rule overlap or fictional coverage and funding.")
     parser.add_argument("--as-of", metavar="UTC", help="Inclusive cutoff for backlog, shift or waits.")
     parser.add_argument("--since", metavar="UTC", help="Exclusive shift start, e.g. 2026-12-16T00:00:00Z.")
     args = parser.parse_args(argv)
