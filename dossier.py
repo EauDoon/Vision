@@ -389,11 +389,22 @@ def _split_sweep(left, right):
 
 def compare_windows(db, address, dataset, before, after, asset=None, *, peer=None, per_block=False,
                     drivers=False, peak_blocks=None, gross_flows=False, quiet_blocks=False,
-                    concentration=False, omit_transactions=False, volume_span=None, split_sweep=False):
+                    concentration=False, omit_transactions=False, volume_span=None, split_sweep=False,
+                    direction=None, min_raw=None, max_raw=None):
     """Read both windows in one transaction. Only compare covered observations."""
+    filters = {k: v for k, v in (("direction", direction), ("min_raw", min_raw),
+                                  ("max_raw", max_raw)) if v is not None}
+    if filters and dataset != "synthetic":
+        raise ValueError("Choose the synthetic dataset for comparison filters.")
+    if direction == "self" and peer:
+        raise ValueError("Self transfers cannot have a counterparty.")
+    if any(not isinstance(v, str) or not v for v in filters.values()):
+        raise ValueError("Comparison filters cannot be blank.")
+
     def scope(bounds):
         return parse_scope({"address": [address], "dataset": [dataset], "start": [str(bounds[0])],
-                            "end": [str(bounds[1])], "asset": [asset or ""], "peer": [peer or ""]})
+                            "end": [str(bounds[1])], "asset": [asset or ""], "peer": [peer or ""],
+                            **{k: [v] for k, v in filters.items()}})
 
     first, second = scope(before), scope(after)
     if first[3] >= second[2]:
@@ -420,6 +431,7 @@ def compare_windows(db, address, dataset, before, after, asset=None, *, peer=Non
 
     report = dict(address=first[0], dataset=dataset, asset=first[5], before=summary(left),
                   after=summary(right), asset_changes=None, peer_changes=None, boundary=BOUNDARY)
+    report.update(filters)
     if first[4] is not None:
         report["peer"] = first[4]
     if per_block:
@@ -474,6 +486,22 @@ def compare_windows(db, address, dataset, before, after, asset=None, *, peer=Non
     return report
 
 
+def drivers_csv(report):
+    """Keep each raw amount with the exact synthetic comparison it came from."""
+    out = StringIO(newline="")
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(["address", "before_start", "before_end", "after_start", "after_end",
+                     "direction", "min_raw", "max_raw", "asset", "peer", "before_net",
+                     "after_net", "delta", "before_packet_sha256", "after_packet_sha256"])
+    before, after = report["before"], report["after"]
+    for row in report["drivers"]:
+        writer.writerow([report["address"], before["start"], before["end"], after["start"],
+                         after["end"], report.get("direction"), report.get("min_raw"),
+                         report.get("max_raw"), row["asset"], row["peer"], row["before_net"],
+                         row["after_net"], row["delta"], before["packet_sha256"], after["packet_sha256"]])
+    return out.getvalue()
+
+
 def main(argv=None):
     import argparse
     from contextlib import closing
@@ -501,7 +529,17 @@ def main(argv=None):
                         help="Find the shortest block span containing this share of each synthetic flow")
     parser.add_argument("--split-sweep", action="store_true",
                         help="Compare raw deltas at every possible split of adjacent synthetic windows")
+    parser.add_argument("--direction", choices=("in", "out", "self"),
+                        help="Compare only this direction in both synthetic windows")
+    parser.add_argument("--min-raw", help="Minimum raw amount, inclusive (synthetic, requires --asset)")
+    parser.add_argument("--max-raw", help="Maximum raw amount, inclusive (synthetic, requires --asset)")
+    parser.add_argument("--csv", action="store_true", help="Export --drivers as CSV instead of JSON")
     args = parser.parse_args(argv)
+    if args.csv and (not args.drivers or args.direction == "self" or args.per_block
+                     or args.peak_blocks is not None or args.gross_flows or args.quiet_blocks
+                     or args.concentration or args.omit_transactions or args.volume_span is not None
+                     or args.split_sweep):
+        parser.error("CSV requires --drivers without self direction or other reports.")
     try:
         with closing(sqlite3.connect(args.db.absolute().as_uri() + "?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
@@ -510,10 +548,14 @@ def main(argv=None):
                                      drivers=args.drivers, peak_blocks=args.peak_blocks,
                                      gross_flows=args.gross_flows, quiet_blocks=args.quiet_blocks,
                                      concentration=args.concentration, omit_transactions=args.omit_transactions,
-                                     volume_span=args.volume_span, split_sweep=args.split_sweep)
+                                     volume_span=args.volume_span, split_sweep=args.split_sweep,
+                                     direction=args.direction, min_raw=args.min_raw, max_raw=args.max_raw)
     except (ValueError, OSError, sqlite3.Error) as exc:
         parser.error(str(exc))
-    print(json.dumps(report, indent=2))
+    if args.csv:
+        print(drivers_csv(report), end="")
+    else:
+        print(json.dumps(report, indent=2))
     return int(report["status"] != "compared")
 
 
