@@ -63,6 +63,50 @@ class ComparisonCommand(unittest.TestCase):
         self.assertIn("Input 4", fail.stderr)
         self.assertFalse(output.exists())
 
+    def test_timeline_keeps_temporary_extremes_and_pending_work(self):
+        options = ["--then", self.before, "--timeline"]
+        report = self.compare(self.before, self.after, "json", *options)
+        self.assertEqual(report.returncode, 0, report.stderr)
+        data = json.loads(report.stdout)["timeline"]
+        self.assertEqual(data["assets"], [dict(asset="native", minimum="2500000000000000000",
+                         maximum="2625000000000000000", minimum_file=1, maximum_file=2,
+                         interim_delta="125000000000000000", interim_file=2, endpoint_delta="0")])
+        self.assertEqual(data["pending"], [dict(event_id="fixture:eth:1", spans=[[1, 3]], every_file=True,
+                         reason_history=[dict(file=1, reasons=["unreviewed"])])])
+        for mode in ("text", "html"):
+            rendered = self.compare(self.before, self.after, mode, *options)
+            self.assertIn("Linked net extremes by asset", rendered.stdout)
+            self.assertIn("Queue history by event", rendered.stdout)
+            self.assertIn("1–3", rendered.stdout)
+        self.assertEqual(self.compare(self.before, self.after, "json", "--timeline").returncode, 2)
+
+    def test_timeline_refuses_to_bridge_incompatible_files(self):
+        from store import digest
+        other = json.loads(self.before.read_text())
+        other["case"]["title"] = "Unrelated review"
+        other["sha256"] = digest({k: v for k, v in other.items() if k != "sha256"})
+        path = self.folder / "other.json"
+        path.write_text(json.dumps(other))
+        result = self.compare(self.before, path, "json", "--then", self.before, "--timeline")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertIsNone(report["timeline"])
+        self.assertEqual([(r["start"], r["end"]) for r in report["incompatible_pairs"]], [(1, 2), (2, 3)])
+        self.assertIn("Timeline withheld", render_text(report))
+
+    def test_distinct_units_ties_and_recurring_queue_entries(self):
+        from watch_compare import _series_timeline
+        rows = [({"a": -9}, {"x": ["unreviewed"]}), ({"b": 11}, {}),
+                ({"b": 11}, {"x": ["unreviewed"]}), ({"a": -9}, {"x": ["mixed decisions"]})]
+        data = _series_timeline(rows)
+        self.assertEqual([(r["asset"], r["maximum_file"], r["interim_delta"]) for r in data["assets"]],
+                         [("a", 2, "9"), ("b", 2, "11")])
+        item, = data["pending"]
+        self.assertEqual(item["spans"], [[1, 1], [3, 4]])
+        self.assertEqual([r["file"] for r in item["reason_history"]], [1, 3, 4])
+        self.assertFalse(item["every_file"])
+        self.assertEqual(_series_timeline([({}, {})] * 3), dict(assets=[], pending=[]))
+
     def test_branches_ignore_later_attachments_and_reject_a_later_base(self):
         result = self.compare(self.before, self.after, "json", "--base", self.before)
         self.assertEqual(json.loads(result.stdout)["decisions"], [])
