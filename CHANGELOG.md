@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Compare fictional address windows by direction and exact amount. Export the change for every asset and counterparty to CSV with the source packet identifiers.
+
 Use, change and share Vision under the MIT license.
 
 Use one layout and navigation on every workbench screen, in light and dark themes, from 320 pixels up.

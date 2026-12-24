@@ -88,6 +88,10 @@ python3 dossier.py --db data/vision.sqlite3 --address 0x111111111111111111111111
 
 Both intervals are inclusive. Read the later net minus earlier net for each asset in raw units. The peer list shows addresses observed in only one interval and those whose net flow changes sign for that asset. A missing peer has a null amount. Self transfers and missing recipients are outside the peer list. Add `--asset native:ETH` or a contract address to narrow both intervals.
 
+For the fictional sample, use `--direction in`, `out` or `self` to compare like movements. Add `--asset native:ETH --min-raw 750000000000000000` to compare only transfers of at least that size. Both `--min-raw` and `--max-raw` include their endpoints and require a single asset. All selected reports use the same filters in both windows. Self transfers have no counterparty.
+
+Add `--drivers --csv > peers.csv` to take the fictional comparison into a spreadsheet. Import raw numbers as text to preserve every digit. Each row includes one asset and counterparty, both block ranges, filters, signed nets, their difference and the two packet identifiers. A missing recipient leaves the peer blank. A peer absent on one side contributes zero there. With no matches the file contains only the header. For other reports or self transfers, use JSON.
+
 For the fictional sample, add `--drivers` to see how each counterparty contributes to the net change, including those whose transfers kept the same direction. Each asset is ranked separately by absolute change. A missing recipient has a null peer. Self-transfers have no effect on the net.
 
 Use `--peak-blocks 2` to locate the busiest two consecutive blocks in each fictional window. Results include event IDs in the earlier and later intervals, in that order. Ties use the earliest start. A window without matches has no peak. The width must fit both windows. Both options respect the address, peer and asset filters.
