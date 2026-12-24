@@ -246,7 +246,37 @@ def compare(before, after):
     return dict(report, relationship="order-indeterminate", direction_evidence="undetermined")
 
 
-def compare_series(packets):
+def _series_timeline(snapshots):
+    """Use positions, never elapsed time. Unlinked assets contribute zero."""
+    amounts, queues = zip(*snapshots)
+    assets = []
+    for asset in sorted(set().union(*amounts)):
+        values = [point.get(asset, 0) for point in amounts]
+        low, high = min(values), max(values)
+        offset = max(range(1, len(values) - 1), key=lambda i: abs(values[i] - values[0]))
+        assets.append(dict(asset=asset, minimum=str(low), minimum_file=values.index(low) + 1,
+                           maximum=str(high), maximum_file=values.index(high) + 1,
+                           interim_delta=str(values[offset] - values[0]), interim_file=offset + 1,
+                           endpoint_delta=str(values[-1] - values[0])))
+    pending = []
+    for event in sorted(set().union(*queues)):
+        spans = []
+        reasons = []
+        for position, queue in enumerate(queues, 1):
+            if event not in queue:
+                continue
+            if not spans or spans[-1][1] != position - 1:
+                spans.append([position, position])
+            else:
+                spans[-1][1] = position
+            if spans[-1][0] == position or queue[event] != reasons[-1]["reasons"]:
+                reasons.append(dict(file=position, reasons=queue[event]))
+        pending.append(dict(event_id=event, spans=spans, reason_history=reasons,
+                            every_file=spans == [[1, len(queues)]]))
+    return dict(assets=assets, pending=pending)
+
+
+def compare_series(packets, *, timeline=False):
     """Keep each step visible even when the two endpoints are identical."""
     if not 3 <= len(packets) <= 8:
         raise ValueError("Choose three to eight exports in file order.")
@@ -256,11 +286,31 @@ def compare_series(packets):
         steps.append(dict(start=index, end=index + 1, relationship=report["relationship"],
                           conflicts=report["conflicts"], scope_differences=report["scope_differences"],
                           impact=report["impact"]))
-    return dict(schema="vision/watch-case-series@1", limits=list(LIMITS),
+    result = dict(schema="vision/watch-case-series@1", limits=list(LIMITS),
                 packets=[p["sha256"] for p in packets], steps=steps,
                 endpoints=compare(packets[0], packets[-1])["relationship"],
                 review_steps=[s["start"] for s in steps if s["relationship"] not in
                               ("identical", "forward-consistent")])
+
+    if timeline:
+        result["schema"] = "vision/watch-case-timeline@1"
+        result["limits"].append("File positions only. Absence from the queue does not establish resolution.")
+        # Two copies can each agree with an intermediate baseline while
+        # disagreeing with one another. Do not bridge such a fork.
+        incompatible = []
+        for i, left in enumerate(packets):
+            for j in range(i + 1, len(packets)):
+                if j == i + 1:
+                    relation = steps[i]["relationship"]
+                elif i == 0 and j == len(packets) - 1:
+                    relation = result["endpoints"]
+                else:
+                    relation = compare(left, packets[j])["relationship"]
+                if relation in ("different-scope", "divergent"):
+                    incompatible.append(dict(start=i + 1, end=j + 1, relationship=relation))
+        result["incompatible_pairs"] = incompatible
+        result["timeline"] = None if incompatible else _series_timeline([_snapshot(p) for p in packets])
+    return result
 
 
 def compare_branches(base, left, right):
@@ -290,6 +340,13 @@ def compare_branches(base, left, right):
                 disagreements=[r["alert_id"] for r in rows if r["outcome"] == "disagreement"])
 
 
+def _snapshot(packet):
+    case = packet["case"]
+    amounts = {a["asset"]: int(a["net_raw"]) for a in _flows(case)["assets"]}
+    tasks = {row["event_id"]: row["reasons"] for row in _triage_queue(case["alerts"])["follow_up"]}
+    return amounts, tasks
+
+
 def compare_impact(before, after):
     """Compare amounts and pending work in file order, independently of case closure."""
     report = compare(before, after)
@@ -298,14 +355,8 @@ def compare_impact(before, after):
     if report["relationship"] in ("different-scope", "divergent"):
         return report
 
-    def snapshot(packet):
-        case = packet["case"]
-        amounts = {a["asset"]: int(a["net_raw"]) for a in _flows(case)["assets"]}
-        tasks = {row["event_id"]: row["reasons"] for row in _triage_queue(case["alerts"])["follow_up"]}
-        return amounts, tasks
-
-    left, prior = snapshot(before)
-    right, current = snapshot(after)
+    left, prior = _snapshot(before)
+    right, current = _snapshot(after)
     flows = [dict(asset=k, before_net=str(left.get(k, 0)), after_net=str(right.get(k, 0)),
                   delta=str(right.get(k, 0) - left.get(k, 0))) for k in sorted(left.keys() | right.keys())]
     tasks = []

@@ -22,6 +22,10 @@ Run `python3 compare_cases.py first.json second.json --then third.json --then fo
 
 For a printable handoff, replace `--format json` with `--format html -o sequence.html` or omit the format for text. **Reverses step** identifies the earlier entry or exit undone by this queue change, even when the endpoints match. An incompatible step resets that tracking. Leaving the queue need not mean resolution.
 
+Add `--timeline` to a sequence to see changes hidden by matching endpoints. For example, `python3 compare_cases.py first.json second.json --then third.json --timeline` shows the lowest and highest linked net for each asset, the largest absolute departure from the first file among intermediate files (shown with its sign), and the final change. Ties use the earliest position. An asset absent from a file contributes zero linked units there.
+
+The queue history groups each event into consecutive file ranges, flags events pending in every file and lists reasons at each entry or change. Positions start at 1 and do not measure elapsed time. If any pair differs in scope or conflicts, the combined tables are withheld and the report identifies those pairs. The adjacent steps remain available. JSON with this option uses `vision/watch-case-timeline@1`.
+
 ### Compare work on two copies
 
 Run `python3 compare_cases.py left.json right.json --base original.json --format json` to isolate decisions recorded since the original on either copy. Both copies must match or extend the baseline, or the command exits 1. For each changed baseline alert, compare the two sequences of new decisions. Only changes on both sides ending in different states count as disagreements. Later attachments are outside this view. The report leaves the copies untouched and cannot establish shared origin.

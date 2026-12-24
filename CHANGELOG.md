@@ -4,6 +4,8 @@ Changes that affect how Vision is used, newest first. Release evidence and limit
 
 ## Unreleased
 
+Use `compare_cases.py --then … --timeline` to find temporary net changes by asset and consecutive runs of pending work across a sequence of case exports.
+
 Compare fictional address windows by direction and exact amount. Export the change for every asset and counterparty to CSV with the source packet identifiers.
 
 Use, change and share Vision under the MIT license.

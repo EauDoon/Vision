@@ -56,6 +56,20 @@ def headline(report):
 
 def series_sections(report):
     yield "File order", ("Position", "SHA-256"), list(enumerate(report["packets"], 1))
+    if "timeline" in report:
+        timeline = report["timeline"]
+        if timeline is None:
+            yield "Timeline withheld", ("From file", "To file", "Relationship"), [
+                (p["start"], p["end"], p["relationship"]) for p in report["incompatible_pairs"]]
+        else:
+            yield "Linked net extremes by asset", ("Asset", "Low raw", "File", "High raw", "File",
+                                                   "Largest interim change from first", "File", "Last minus first"), [
+                (r["asset"], r["minimum"], r["minimum_file"], r["maximum"], r["maximum_file"],
+                 r["interim_delta"], r["interim_file"], r["endpoint_delta"]) for r in timeline["assets"]]
+            yield "Queue history by event", ("Event", "Pending files", "Every file", "Reasons by file"), [
+                (r["event_id"], intervals(r["spans"]), "yes" if r["every_file"] else "no",
+                 " / ".join(str(h["file"]) + ": " + ", ".join(h["reasons"]) for h in r["reason_history"]))
+                for r in timeline["pending"]] or [("None", "No pending events", "", "")]
     transitions = {}
     for step in report["steps"]:
         number = step["start"]
@@ -246,7 +260,11 @@ def main(argv=None):
     mode.add_argument("--impact", action="store_true", help="Include net changes by asset and event review queue changes")
     mode.add_argument("--then", action="append", metavar="FILE", help="Compare another export in order (up to six)")
     mode.add_argument("--base", action="append", metavar="FILE", help="Compare triage on both copies against a baseline")
+    parser.add_argument("--timeline", action="store_true",
+                        help="With --then, summarize raw asset extremes and queue spans by file")
     args = parser.parse_args(argv)
+    if args.timeline and not args.then:
+        parser.error("--timeline requires at least one --then export.")
     inputs = [("Left input", args.left), ("Right input", args.right)]
     if args.then:
         if len(args.then) > 6:
@@ -264,7 +282,7 @@ def main(argv=None):
             parser.exit(1, f"{side} failed verification. Check the local file, scope and evidence.\n")
     try:
         if args.then:
-            result = compare_series(packets)
+            result = compare_series(packets, timeline=args.timeline)
         elif args.base is not None:
             result = compare_branches(*packets)
         else:
