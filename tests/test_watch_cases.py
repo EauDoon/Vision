@@ -445,6 +445,61 @@ class WatchCaseTests(unittest.TestCase):
         self.assertEqual([r["kind"] for r in report["changes"]], ["reopened", "reversed"])
         self.assertTrue(all(r["current"] == "reviewed" for r in report["changes"]))
 
+    def test_transaction_and_case_impact_exports_preserve_evidence(self):
+        self.rule()
+        self.rule(name="Incoming only", direction="in")
+        self.collection.run(self.watch)
+        rows = self.work.inbox(self.watch)
+        paths = []
+        for rule in ("ETH", "Incoming only"):
+            ids = [row["id"] for row in rows if row["rule_name"] == rule]
+            case = self.work.open_many(self.watch, ids, rule)
+            path = self.db_path.with_name(str(case["id"]) + ".json")
+            path.write_text(json.dumps(self.work.export(case["id"])))
+            paths.append(path)
+        before = [p.read_bytes() for p in paths]
+
+        def run(mode, first, second):
+            return subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / "watch_cases.py"),
+                                   "--verify", first, "--with-case", second, "--report", mode],
+                                  capture_output=True, text=True)
+
+        tx = json.loads(run("transactions", *paths).stdout)
+        self.assertEqual((tx["alert_count"], tx["event_count"], tx["transaction_count"]), (3, 2, 2))
+        inbound, outbound = tx["transactions"]
+        self.assertEqual(inbound["case_ids"], [1, 2])
+        self.assertEqual(inbound["assets"][0]["in_raw"], "2500000000000000000")
+        self.assertEqual(len(inbound["events"][0]["alert_ids"]), 2)
+        self.assertEqual(outbound["case_ids"], [1])
+        self.assertEqual(outbound["assets"][0]["net_raw"], "-750000000000000000")
+        report = json.loads(run("case-impact", *paths).stdout)
+        first, second = report["impacts"]
+        self.assertEqual(first["remaining_event_count"], 1)
+        self.assertEqual(first["lost_assets"], outbound["assets"])
+        self.assertEqual(first["retained_shared_events"], [dict(event_id="fixture:eth:1", retained_by=[2])])
+        self.assertEqual(second["remaining_event_count"], 2)
+        self.assertEqual(second["lost_events"], [])
+        self.assertEqual(second["lost_assets"], [])
+        for mode, value in (("transactions", tx), ("case-impact", report)):
+            self.assertEqual(json.loads(run(mode, *reversed(paths)).stdout), value)
+            duplicate = run(mode, paths[0], paths[0])
+            self.assertEqual((duplicate.returncode, duplicate.stdout), (1, ""))
+        self.assertEqual([p.read_bytes() for p in paths], before)
+        self.collection.run(self.watch)
+        paths[0].write_text(json.dumps(self.work.export(1)))
+        for mode in ("transactions", "case-impact"):
+            self.assertIn("matching coverage", run(mode, *paths).stderr)
+
+    def test_one_transaction_with_multiple_assets_keeps_separate_raw_totals(self):
+        from watch_cases import _transactions
+        rows = [dict(case_id=1, id=i, event_id=str(i), block_number=2, direction=direction, asset=asset,
+                     raw_amount=amount, evidence=dict(tx_hash="tx", block_hash="block"))
+                for i, (asset, direction, amount) in enumerate([("a", "in", "21"), ("a", "out", "8"),
+                                                                ("b", "self", "4")], 1)]
+        group, = _transactions(rows)["transactions"]
+        self.assertEqual([r["net_raw"] for r in group["assets"]], ["13", "0"])
+        self.assertEqual(group["assets"][1]["self_raw"], "4")
+
     def test_combined_reports_reconcile_flows_and_attribute_decisions(self):
         self.rule()
         self.rule(name="Second view")
