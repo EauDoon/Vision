@@ -10,7 +10,7 @@ From the repository root, in a development environment:
 ```sh
 python -m venv .venv-ui
 . .venv-ui/bin/activate
-python -m pip install playwright==1.65.2
+python -m pip install playwright==1.66.1
 python -m playwright install chromium
 python tests/ui_smoke.py
 python tests/workbench_ui.py

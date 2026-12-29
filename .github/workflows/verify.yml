@@ -63,7 +63,7 @@ jobs:
         run: |
           google-chrome --version
           python3 -m venv "$RUNNER_TEMP/vision-browser"
-          "$RUNNER_TEMP/vision-browser/bin/pip" install --disable-pip-version-check --only-binary=:all: playwright==1.65.2
+          "$RUNNER_TEMP/vision-browser/bin/pip" install --disable-pip-version-check --only-binary=:all: playwright==1.66.1
       - name: Run the loopback UI smoke test
         env:
           VISION_TEST_CHROMIUM: /usr/bin/google-chrome
